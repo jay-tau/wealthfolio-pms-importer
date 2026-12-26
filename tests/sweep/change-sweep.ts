@@ -31,7 +31,7 @@ import { type CallName, type FakeHost, type FakeRandom, fakeClock } from "../../
 import {
   type Evaluation, IMPORT_SETTLED_MS, INDEX_KEY, KeyedQueue, assetOwnerKey, chooseAccount, clearDeletedAsset, clientKey, confirmListing, createAccount, evaluateDrop,
   type StoredListing, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch,
-  serializeListing, startOver, suggestListings,
+  reviewStartOver, serializeListing, startOver, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
 import { ETF, IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
@@ -95,7 +95,7 @@ interface Op {
    * change to that key after it is a later write over the operation's own, not a stale read.
    */
   published?(t: Targets): string;
-  /** The deletes after which only keys nothing believes are tidied away: only the index they're listed in still matters. */
+  /** The deletes after which only keys nothing believes are tidied away. */
   done?(key: string): boolean;
 }
 
@@ -284,20 +284,23 @@ const OPS: Op[] = [
       account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), asset: mappingOf(c.w.host, IND)?.assetId, other: POW,
       committed: committedKey(c.w.host, c.accountId),
     }),
-    run: async (c) => (await startOver(c.w.deps, [])).kind === "done",
+    run: async (c) => (await startOver(c.w.deps, (await reviewStartOver(c.w.deps))!)).kind === "done",
     fresh: async (c) => {
       const r = restart(c.w);
-      let o = await startOver(r.deps, []);
+      let o = await startOver(r.deps, (await reviewStartOver(r.deps))!);
       if (o.kind === "account" && o.outcome.kind === "import-pending") {
         r.clock.advance(IMPORT_SETTLED_MS);
-        o = await startOver(r.deps, []);
+        o = await startOver(r.deps, (await reviewStartOver(r.deps))!);
       }
       return o.kind === "done";
     },
     published: (t) => listingKey(t.isin!),
     done: (key) => key.startsWith(listingKey("")),
-    // A cleared listing's owner keys and name go after it: nothing believes them once it's gone.
-    residual: (key, _before, after) => after === undefined && /^(listing|asset|listing-name):/.test(key),
+    // It clears one thing after another, each on its own proof (Forget's own is swept above): a change that stops
+    // it at one leaves those before it gone, or an account's record marked as being forgotten. A cleared
+    // listing's owner keys and name go after it: nothing believes them once it's gone.
+    residual: (key, before, after) => /^(isin|listing|asset|listing-name|interval):/.test(key) ? after === undefined
+      : key.startsWith("account:") && (after === undefined || (before !== undefined && after === serializeRecord({ ...parseRecord(before)!, forgetting: true }))),
   },
   {
     name: "release",
@@ -690,7 +693,7 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
 /** Whether a change before call `k` comes after the operation published its result to the very key it changes. */
 function later(op: Op, clean: Clean, k: number, change: (typeof CHANGES)[number]): boolean {
   const last = op.done ? clean.calls.map((call) => call.name === "storageDelete" && op.done!(String(call.args[0]))).lastIndexOf(true) : -1;
-  if (last >= 0 && k > last + 1 && !change.reads({ name: "storageGet", args: [INDEX_KEY] }, clean.targets)) return true;
+  if (last >= 0 && k > last + 1) return true;
   const key = op.published?.(clean.targets);
   if (key === undefined || change.key?.(clean.targets) !== key) return false;
   return clean.calls.slice(0, k - 1).some((call) => (call.name === "storageSet" || call.name === "storageDelete") && call.args[0] === key);
@@ -759,6 +762,12 @@ function believed(h: FakeHost): string {
   return JSON.stringify(snap);
 }
 
+/** The ISINs with a mapping the index doesn't name. */
+function unindexed(h: FakeHost): string[] {
+  const index = JSON.parse(h.storage.get(INDEX_KEY) ?? "[]") as string[];
+  return [...h.storage.keys()].filter((key) => key.startsWith(listingKey(""))).map((key) => key.slice(listingKey("").length)).filter((isin) => !index.includes(isin));
+}
+
 /** The add-on's rows, without the fake's own numbering, as a fresh run would make them. */
 const rowsOf = (h: FakeHost) => JSON.stringify(h.rows.map(({ seq: _, id: _id, createdAt: _at, ...r }) => r));
 
@@ -802,7 +811,7 @@ async function failedWrites(op: Op, live: Ctx, ref: Ctx, t: Targets, label: stri
     // An interval key may be written only past the committed `to`: uncommitted, ignored until the checkpoint.
     if (key.startsWith("interval:")) {
       const date = key.split(":").at(-1)!;
-      if (op.residual(key, b.get(key), a.get(key), t) && a.get(key) !== undefined && (committedTo === null || date > committedTo)) continue;
+      if (op.residual(key, b.get(key), a.get(key), t) && (a.get(key) === undefined || committedTo === null || date > committedTo)) continue;
     } else if (op.residual(key, b.get(key), a.get(key), t)) continue;
     found.push(`${label}: it failed, but changed ${key.split(":")[0]} storage after the change`);
   }
@@ -869,6 +878,9 @@ async function sweep(op: Op): Promise<Result & { clean: Clean }> {
       }
       c.w.host.hooks = [];
       assert.ok(ref, `${label}: the change was made`);
+      // Whatever the change, and wherever it lands: a mapping the run leaves is in the index, or Settings can't list it. (The change itself may take it out.)
+      const lost = unindexed(c.w.host).filter((isin) => !unindexed(ref!.w.host).includes(isin));
+      if (lost.length) res.found.push(`${label}: ${lost.join(", ")} left with a mapping no index entry names`);
       if (!effective) {
         res.noop++;
         continue;

@@ -1142,6 +1142,38 @@ test("listings: an exact existing asset stops discovery, preselected only when i
   assert.equal((await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD")).preselected, undefined, "one with no name yet shows only its ticker");
 });
 
+test("listings: an existing asset is preselected only when an import could use it, under a name of its own, and it's the only one on its ticker", async () => {
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const ranked = async (assets: Parameters<FakeHost["addAsset"]>[0][], printed = name, isin = IND) => {
+    const { host } = world();
+    for (const asset of assets) host.addAsset(asset);
+    return suggestListings(host, isin, printed);
+  };
+  assert.equal((await ranked([{ symbol: "EXIND", name }])).preselected, 0);
+  // Priced by hand, the import refuses it.
+  assert.equal((await ranked([{ symbol: "EXIND", name, quoteMode: "MANUAL" }])).preselected, undefined);
+  // Wealthfolio would respell these, so their trades would land on another asset.
+  for (const symbol of ["exind", "EXIND.NS"]) assert.equal((await ranked([{ symbol, name }])).preselected, undefined, symbol);
+  // Two on one ticker, spelled apart: which one, the user says.
+  assert.equal((await ranked([{ symbol: "EXIND", name: "EXAMPLE OTHER LTD" }, { symbol: "exind", name }])).preselected, undefined);
+  // Without a name, Wealthfolio gives its ticker as one: that isn't the statement's name, even when it reads alike.
+  assert.equal((await ranked([{ symbol: "EXIND" }], "EXIND LTD")).preselected, undefined);
+});
+
+test("listings: an existing asset that became another listing, or another company's, since it was shown isn't confirmed", async () => {
+  for (const change of [{ symbol: "EXINDNEW" }, { name: "EXAMPLE OTHER LTD" }]) {
+    const { host, deps } = world();
+    const asset = host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
+    const { options, preselected } = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+    Object.assign(asset, change);
+    // Another asset takes its ticker: the listing alone would go to that one.
+    if (change.symbol) host.addAsset({ symbol: "EXIND", name: "EXAMPLE OTHER LTD" });
+    const before = host.snapshot();
+    assert.deepEqual(await confirmListing(host, deps.locks, IND, options[preselected!]), { ok: false, reason: "changed" });
+    assert.equal(host.snapshot(), before);
+  }
+});
+
 test("listings: a result of another kind still has to be picked, and so does an existing asset on another ticker", async () => {
   const { host } = world();
   const name = "EXAMPLE INDUSTRIES LTD";

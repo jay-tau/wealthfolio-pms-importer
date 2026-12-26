@@ -1,28 +1,31 @@
-// "Start over" (spec §7.3): every account's saved import history and every confirmed listing cleared,
-// once nothing the add-on imported is left in Wealthfolio, so the next drop is a first one. It deletes
-// no account and no activity, and keeps each client's account choice, which is asked again by itself
-// once the account is gone.
+// "Start over" (spec §7.3): the saved import history of every account Wealthfolio lists, and every
+// confirmed listing, cleared once nothing the add-on imported is left in Wealthfolio, so the next drop
+// is a first one. It deletes no account and no activity, and keeps each client's account choice, which
+// is asked again by itself once the account is gone.
 //
-// 1. Read again what the screen showed: no add-on activity in any account Wealthfolio lists, and the
-//    same archived accounts, whose activities 3.14.0 doesn't list and the user has answered for.
+// 1. Read again what the screen showed: no add-on activity in any account Wealthfolio lists, the same
+//    archived accounts, whose activities 3.14.0 doesn't list and the user has answered for, and the same
+//    listings. Every account with a record must be one Forget can finish, before the first is forgotten.
 // 2. Forget each account that has a record, as "Forget this account" does (forget.ts).
-// 3. On LISTINGS_LOCK, delete each confirmed listing the index names. Before each delete, as one
-//    validation group (spec §7.2's tab rule): the accounts, none with a record, and their activities, none the add-on's,
-//    then the index, still naming it, and the listing re-read, still the same text. Its name and owner keys go after it, and its index
-//    entry last: none is believed without the listing (spec §5), so stopping anywhere leaves nothing
-//    to repair, and pressing Start over again clears the rest.
+// 3. On LISTINGS_LOCK, delete each confirmed listing. Before each delete, as one validation group (spec
+//    §7.2's tab rule): the accounts, none with a record, and their activities, none the add-on's, then
+//    the index, still naming it, and the listing re-read, still the same text. Its name and owner keys go after it. None is believed
+//    without the listing (spec §5), so failing to delete one of those isn't a failure, and stopping
+//    anywhere leaves nothing to repair: pressing Start over again clears the rest.
+//
+// The index keeps its ISINs: one without a listing isn't listed, and another tab may be confirming one
+// of them, whose entry must stay.
 
-import { type HostAccount } from "./port.ts";
-import { listActivitiesOf, readAccounts } from "./accounts.ts";
+import type { HostAccount } from "./port.ts";
+import { type AccountList, listActivitiesOf, readAccounts } from "./accounts.ts";
 import type { HostDeps } from "./deps.ts";
 import { type HostError, asHostError } from "./errors.ts";
-import { type ForgetOutcome, forgetAccount } from "./forget.ts";
-import {
-  INDEX_KEY, LISTINGS_LOCK, accountsChanged, assetOwnerKey, listingKey, listingNameKey, listingOwnerKey, parseListing, readIndex, unreadableAccounts,
-} from "./listings.ts";
+import { type ForgetOutcome, forgetAccount, mayStillLand } from "./forget.ts";
+import { LISTINGS_LOCK, accountsChanged, assetOwnerKey, listingKey, listingNameKey, listingOwnerKey, parseListing, readIndex } from "./listings.ts";
 import { isAddonRow } from "./normalise.ts";
+import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { readRecord, storageDelete, storageRead, storageWrite } from "./storage.ts";
+import { readRecord, storageDelete, storageRead } from "./storage.ts";
 
 type Named = Pick<HostAccount, "id" | "name">;
 export interface StartOverReview {
@@ -30,62 +33,90 @@ export interface StartOverReview {
   accounts: (Named & { count: number })[];
   /** The archived accounts: Wealthfolio doesn't list their activities. */
   archived: Named[];
-  /** How many listings are confirmed. */
-  listings: number;
+  /** The confirmed listings, as saved: one the add-on can't read is cleared like the rest. */
+  listings: { isin: string; text: string }[];
 }
 /** Why it stopped: the user's to clear up first, or something that changed since the screen's reading. */
 export type StartOverStop = "activities-remain" | "archived" | "unprovable" | "changed";
 export type StartOverOutcome = { /** How many listings it cleared. */ cleared: number } & (
   | { kind: "done" }
   | { kind: "stopped"; reason: StartOverStop }
-  /** An account's history couldn't be forgotten, as Forget says it. */
+  /** An account's history can't be forgotten now, as Forget says it. */
   | { kind: "account"; name: string; outcome: ForgetOutcome }
   | { kind: "failed"; error: HostError });
 
 const named = ({ id, name }: HostAccount): Named => ({ id, name });
-const archivedOf = (accounts: readonly HostAccount[]) => accounts.filter(({ isArchived }) => isArchived).map(named).sort((a, b) => (a.id < b.id ? -1 : 1));
-const sameAccounts = (a: readonly Named[], b: readonly Named[]) => a.length === b.length && a.every(({ id, name }, i) => id === b[i].id && name === b[i].name);
+const archivedOf = ({ accounts }: AccountList) => accounts.filter(({ isArchived }) => isArchived).map(named).sort((a, b) => (a.id < b.id ? -1 : 1));
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Read-only. Undefined when what's left can't be shown: an account Wealthfolio lists in a form the add-on can't read. */
+async function readSaved(host: HostPort, signal?: AbortSignal): Promise<StartOverReview["listings"]> {
+  const listings = [];
+  for (const isin of await readIndex(host)) {
+    signal?.throwIfAborted();
+    const text = await storageRead(host, listingKey(isin));
+    if (text !== null) listings.push({ isin, text });
+  }
+  return listings;
+}
+
+/**
+ * Read-only. Undefined when what's left can't be shown: Wealthfolio listed an account the add-on can't
+ * read, even one whose ID it could never import into (an activity can have been moved there).
+ */
 export async function reviewStartOver({ host, ...session }: HostDeps, signal?: AbortSignal): Promise<StartOverReview | undefined> {
   signal?.throwIfAborted();
   const list = await readAccounts(host);
-  if (unreadableAccounts(list)) return undefined;
+  if (list.unusable > 0) return undefined;
   const accounts = [];
   for (const account of list.accounts) {
     signal?.throwIfAborted();
     const saved = (await readRecord(host, account.id, session)).kind !== "none";
+    signal?.throwIfAborted();
     const count = account.isArchived ? 0 : (await listActivitiesOf(host, account.id)).filter(isAddonRow).length;
     if (saved || count > 0) accounts.push({ ...named(account), count });
   }
   signal?.throwIfAborted();
-  return { accounts, archived: archivedOf(list.accounts), listings: (await readIndex(host)).length };
+  return { accounts, archived: archivedOf(list), listings: await readSaved(host, signal) };
 }
 
-/** `archived`: the archived accounts the user said hold no PMS trades. */
-export async function startOver(deps: HostDeps, archived: readonly Named[]): Promise<StartOverOutcome> {
+/** Clears what `review` showed; the user has said that its archived accounts hold none of the add-on's activities. */
+export async function startOver(deps: HostDeps, review: StartOverReview): Promise<StartOverOutcome> {
   let cleared = 0;
   try {
     const now = await reviewStartOver(deps);
     if (!now) return { kind: "stopped", reason: "unprovable", cleared };
-    if (!sameAccounts(now.archived, archived)) return { kind: "stopped", reason: "archived", cleared };
+    if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
     if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
+    if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
+    // None is forgotten unless every one can be: what Forget itself would refuse at once.
+    for (const { id, name } of now.accounts) {
+      const outcome = await unforgettable(deps, id);
+      if (outcome) return { kind: "account", name, outcome, cleared };
+    }
     for (const { id, name } of now.accounts) {
       const outcome = await forgetAccount(deps, id);
-      if (outcome.kind !== "forgotten" && outcome.kind !== "nothing") return { kind: "account", name, outcome, cleared };
+      const gone = outcome.kind === "forgotten" || outcome.kind === "nothing" || (outcome.kind === "failed" && outcome.recordState === "gone");
+      if (!gone) return { kind: "account", name, outcome, cleared };
     }
-    const reason = await deps.locks.run(LISTINGS_LOCK, () => clearListings(deps, archived, () => { cleared++; }));
+    const reason = await deps.locks.run(LISTINGS_LOCK, () => clearListings(deps, review, () => { cleared++; }));
     return reason ? { kind: "stopped", reason, cleared } : { kind: "done", cleared };
   } catch (e) {
     return { kind: "failed", error: asHostError(e, "start-over"), cleared };
   }
 }
 
+/** Why Forget would refuse the account now: hidden, or with an import that may still land. */
+async function unforgettable(deps: HostDeps, accountId: string): Promise<ForgetOutcome | undefined> {
+  const account = (await readAccounts(deps.host)).accounts.find(({ id }) => id === accountId);
+  if (!account || account.isArchived || !account.isActive) return { kind: "account-hidden" };
+  return mayStillLand(deps, accountId, await readRecord(deps.host, accountId, deps));
+}
+
 /** Why a listing can't be cleared now: something imported may be left, or something changed. */
 async function stillImported({ host, ...session }: HostDeps, archived: readonly Named[]): Promise<StartOverStop | undefined> {
   const before = await readAccounts(host);
-  if (unreadableAccounts(before)) return "unprovable";
-  if (!sameAccounts(archivedOf(before.accounts), archived)) return "archived";
+  if (before.unusable > 0) return "unprovable";
+  if (!same(archivedOf(before), archived)) return "archived";
   const scanned = new Set<string>();
   for (const account of before.accounts) {
     // A record: another tab began an import since.
@@ -95,37 +126,44 @@ async function stillImported({ host, ...session }: HostDeps, archived: readonly 
     scanned.add(account.id);
   }
   // Archived while its activities were read, an account's would have been hidden; one listed only now had none read.
-  return accountsChanged(before.accounts, scanned, await readAccounts(host)) ? "changed" : undefined;
+  const after = await readAccounts(host);
+  if (after.unusable > 0) return "unprovable";
+  if (!same(archivedOf(after), archived)) return "archived";
+  return accountsChanged(before.accounts, scanned, after) ? "changed" : undefined;
 }
 
-async function clearListings(deps: HostDeps, archived: readonly Named[], onCleared: () => void): Promise<StartOverStop | undefined> {
+async function clearListings(deps: HostDeps, { archived, listings }: StartOverReview, onCleared: () => void): Promise<StartOverStop | undefined> {
   const { host } = deps;
-  const index = await readIndex(host);
-  for (const isin of index) {
-    const text = await storageRead(host, listingKey(isin));
-    if (text !== null) {
-      groupStarts("start-over");
-      const stop = await stillImported(deps, archived);
-      if (stop) return stop;
-      if (!(await readIndex(host)).includes(isin) || (await storageRead(host, listingKey(isin))) !== text) return "changed";
+  for (const { isin, text } of listings) {
+    groupStarts("start-over");
+    const stop = await stillImported(deps, archived);
+    if (stop) return stop;
+    if (!(await readIndex(host)).includes(isin) || (await storageRead(host, listingKey(isin))) !== text) return "changed";
+    try {
       await storageDelete(host, listingKey(isin));
-      onCleared();
+    } catch (e) {
+      // Its reply was lost, perhaps: gone is gone.
+      if ((await storageRead(host, listingKey(isin))) !== null) throw e;
     }
-    // What's left of it means nothing without the listing. Each goes while it's still this ISIN's and the listing is still gone.
-    const listing = text === null ? undefined : parseListing(text);
-    const owners = listing ? [listingOwnerKey(listing.exchangeMic, listing.symbol), ...(listing.assetId === undefined ? [] : [assetOwnerKey(listing.assetId)])] : [];
-    for (const key of owners) {
-      groupStarts("old-owner");
-      if ((await storageRead(host, key)) === isin && (await storageRead(host, listingKey(isin))) === null) await storageDelete(host, key);
-    }
-    groupStarts("old-owner");
-    if ((await storageRead(host, listingNameKey(isin))) !== null && (await storageRead(host, listingKey(isin))) === null) await storageDelete(host, listingNameKey(isin));
+    onCleared();
+    await tidy(host, isin, text);
   }
-  const gone = new Set<string>();
-  for (const isin of index) if ((await storageRead(host, listingKey(isin))) === null) gone.add(isin);
-  groupStarts("index");
-  const left = (await readIndex(host)).filter((isin) => !gone.has(isin));
-  if (left.length > 0) await storageWrite(host, INDEX_KEY, JSON.stringify(left));
-  else if (gone.size > 0) await storageDelete(host, INDEX_KEY);
-  return undefined;
+  // Confirmed meanwhile by another tab, a listing stays, and it isn't all clear. (What was shown is, even if this can't be read.)
+  return (await readSaved(host).catch(() => [])).length > 0 ? "changed" : undefined;
+}
+
+/** What's left of a cleared listing: each key goes while it's still this ISIN's and the listing is still gone. Nothing reads one that stays. */
+async function tidy(host: HostPort, isin: string, text: string): Promise<void> {
+  const listing = parseListing(text);
+  const owners = listing ? [listingOwnerKey(listing.exchangeMic, listing.symbol), ...(listing.assetId === undefined ? [] : [assetOwnerKey(listing.assetId)])] : [];
+  try {
+    for (const key of [...owners, listingNameKey(isin)]) {
+      groupStarts("old-owner");
+      const value = await storageRead(host, key);
+      const its = key === listingNameKey(isin) ? value !== null : value === isin;
+      if (its && (await storageRead(host, listingKey(isin))) === null) await storageDelete(host, key);
+    }
+  } catch {
+    // It stays, unread.
+  }
 }

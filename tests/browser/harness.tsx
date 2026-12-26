@@ -394,6 +394,8 @@ const harness = {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
   enrichAssets: () => host.enrichAssets(),
+  /** A mapping in a form the add-on never writes. */
+  breakListing: (isin: string) => void host.storage.set(listingKey(isin), "{}"),
   /** The user deletes an account in Wealthfolio, and everything in it. */
   deleteAccount(accountId: string) {
     host.accounts = host.accounts.filter((account) => account.id !== accountId);

@@ -8,7 +8,7 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
 import { Badge, Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
 import { ChevronDown, Info, Lock, MoreHorizontal, Pencil, TriangleAlert } from "lucide-react";
-import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StartOverOutcome, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
@@ -921,11 +921,13 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     if (busy || !onBusy(true)) return undefined;
     setConfirmation(undefined);
     setOutcome(undefined);
-    setFixNotices({});
     setBusy(true);
     let outcome: StartOverOutcome | undefined;
     try {
-      return outcome = await clear();
+      outcome = await clear();
+      // What a changed listing still asked for (re-importing an account) is part of starting over now.
+      if (outcome.kind === "done") setFixNotices({});
+      return outcome;
     } finally {
       setBusy(false);
       onBusy(false, true, outcome?.kind === "done");
@@ -942,6 +944,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
+  const seen = useMemo(() => ({ base, dropId }), [base, dropId]);
   // For tests only: the status scan is still running. Not aria-busy, which would hold back announcements; a failed mappings read leaves no scan.
   const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;
@@ -1134,7 +1137,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         })}
       </div>}
       {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
-      <StartOver deps={deps} off={off} saved={Boolean(rows?.length || base?.mappings.length)} run={startOverTurn} />
+      <StartOver deps={deps} off={off} saved={Boolean(rows?.length || base?.mappings.length || listingsFailed)} seen={seen} run={startOverTurn} />
     </section>
   );
 }

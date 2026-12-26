@@ -111,7 +111,8 @@ Replace `<version>` with the downloaded version in the command for your platform
 7. **Starting over.** To import everything again with the same listings, delete the account in
    Wealthfolio, which deletes everything in it, then add its files again from inception. The add-on asks which account to use and keeps your
    confirmed listings. To clear those too, press **Start over…** at the end of Settings. It names the accounts that
-   still have this add-on's activities, to delete in Wealthfolio first, then clears every import history and confirmed listing.
+   still have this add-on's activities, to delete in Wealthfolio first (the accounts, or just those activities: deleting an activity also
+   deletes any linked to it, even in other accounts). Then it clears the import history of the accounts Wealthfolio lists and every confirmed listing.
    It deletes no account or activity.
 8. **Forgetting one account** (a restated period, or an imported activity changed in Wealthfolio): delete the
    account's activities from this add-on in Wealthfolio, press **Forget this account…** under
