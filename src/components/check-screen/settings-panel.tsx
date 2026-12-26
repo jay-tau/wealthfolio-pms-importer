@@ -933,11 +933,13 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const mappings = sortListings((status?.rows ?? plainRows ?? []).map((row: MappingStatus): MappingStatus => {
     const before = describing ? described.current.get(row.isin) : undefined;
     if (!before || !sameListing(before.listing, row.listing)) return row;
-    // Its price symbols and its lock or warning are the asset's, so they go when that's cleared or replaced.
-    // The lock or warning stays only until the new scan says: every action is off meanwhile.
-    const sameAsset = before.listing.assetId === row.listing.assetId;
+    const { assetId } = row.listing;
+    const sameAsset = before.listing.assetId === assetId;
+    // Its lock or warning stays until the new scan says: every action is off meanwhile.
     const kept = !status && sameAsset ? { locked: before.locked, archiveReview: before.archiveReview } : {};
-    return { ...row, ...kept, name: row.name ?? before.name, prices: row.prices ?? (sameAsset ? before.prices : undefined), bseScrip: row.bseScrip ?? before.bseScrip };
+    // Price symbols are an asset's. With none recorded they came from a trade's, which can have changed.
+    const prices = row.prices ?? (sameAsset && assetId !== undefined ? before.prices : undefined);
+    return { ...row, ...kept, name: row.name ?? before.name, prices, bseScrip: row.bseScrip ?? before.bseScrip };
   }), sort);
   useLayoutEffect(() => { described.current = new Map(mappings.map((row) => [row.isin, row])); });
   const activeFilters = filterColumns(filters);

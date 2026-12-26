@@ -4875,6 +4875,25 @@ test("browser listings: a price symbol goes with the asset cleared from its list
   await row.getByText("Price symbol EXETF-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
   assert.equal(await row.getByText("Example Fund").count(), 1, "the listing's own name stays");
   await h(() => window.harness.releaseCalls("profiles"));
+
+  // A listing with no recorded asset shows the symbol of its trades' asset, which another read may find changed: it isn't kept either.
+  await h((isin) => {
+    window.harness.clearHooks();
+    window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "Example Zinc", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXIND-FIXTURE.NS" } },
+    });
+    window.harness.restoreSettingsListing(isin, "EXIND");
+  }, ISIN.IND);
+  const traded = mappingRow(ISIN.IND);
+  await button("Refresh").click();
+  await traded.getByText("Price symbol EXIND-FIXTURE.NS · Yahoo").waitFor();
+  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+  await traded.getByText("Price symbol EXIND-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
+  assert.equal(await traded.getByRole("button", { name: "Imported, so locked" }).count(), 1, "its lock stays until its status is read");
+  await h(() => window.harness.releaseCalls("profiles"));
+  await traded.getByText("Price symbol EXIND-FIXTURE.NS · Yahoo").waitFor();
 });
 
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
