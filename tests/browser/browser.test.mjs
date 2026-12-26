@@ -344,7 +344,8 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   await h(() => {
     window.said = [];
     const region = document.querySelector("[data-import-said]");
-    new MutationObserver(() => { if (window.said.at(-1) !== region.textContent) window.said.push(region.textContent); }).observe(region, { childList: true, characterData: true, subtree: true });
+    // Every change of it, even to the same words: they'd be heard again.
+    new MutationObserver(() => window.said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
   });
   const workersBefore = await h(() => window.harness.workers());
   const { o, scr } = await imports("s01-inception", "s01", { sent: 20 });
@@ -4106,7 +4107,7 @@ test("browser: an import lists its steps and how long it has run, its only count
   // All its activities had landed, so that step sent none, and says so.
   assert.equal(await frame.locator('[data-step="import"]').textContent(), "No new activities to send (done)");
   await at(55_000, "1 min 05 s");
-  await h(() => window.harness.releaseCalls("after the wait"));
+  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls("after the wait"); });
   const imported = frame.locator('[data-outcome="imported"]');
   await imported.waitFor();
   const done = "Done in 1 min 05 s. Nothing new was sent.";
@@ -4114,9 +4115,11 @@ test("browser: an import lists its steps and how long it has run, its only count
   const said = await heard();
   assert.equal(new Set(said).size, said.length, "nothing is said twice");
   assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The add-on saved this import`));
-  await h(() => { window.harness.advance(10_000); window.harness.resumeClock(); });
+  // Settings is read after it, ten seconds on, and the page drawn again: the same.
+  await h(() => { window.harness.advance(10_000); window.harness.releaseCalls("settings after"); });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  assert.equal(await imported.locator("p").first().textContent(), done, "the same once Settings has been read again");
+  assert.equal(await imported.locator("p").first().textContent(), done);
+  await h(() => window.harness.resumeClock());
   // (Steps that pass within one render are never drawn.)
   const all = ["rerun", "stage", "import", "read-back", "wait", "publish"];
   const forward = async (listed) => {
