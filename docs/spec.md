@@ -485,7 +485,7 @@ multiplier included), and last, one more `checkImport`, of check-only rows (the 
   ports it, with the suffix list). A listing confirmed as a migrated existing asset whose symbol
   isn't that (`exind`, `EXIND.NS`, which a search can return) and whose asset is gone would get
   another asset (`EXIND`), and the read-back couldn't match its trades. It's refused before the mark
-  with `listing-spelling`. Release the unsubmitted import, then use the security’s pencil, or its ⋯ if it has none (an archived account to review), under
+  with `listing-spelling`. Release the unsubmitted import, then use the icon before the security’s ticker under
   Settings → Confirmed listings. The add-on checks the selected files again. The open batch blocks a listing change
   until it is released.
   3.14.0's `checkImport` already trims a trade's symbol and strips such a suffix, though it keeps
@@ -729,15 +729,13 @@ without uninstalling it to regain access.
   it) uses that one, once its profile is the confirmed listing; trades of one ISIN on two assets
   refuse the drop. The listings of securities the drop doesn't trade come from the assets of the
   account's stored trades, through their owner keys, so the replay knows every stored trade's ISIN.
-- Settings lists confirmed mappings in a native table: Ticker, Name, Exchange, ISIN and an
-  unlabeled actions column. A status icon before the ticker is a lock for imported activities,
+- Settings lists confirmed mappings in a native table: Ticker, Name, Exchange and ISIN. A status icon before the ticker is a lock for imported activities,
   a pencil when change is available, or a warning for archived-account review; a lock takes
-  precedence when both apply, and its tooltip also names the archive review. The legend names
-  all three statuses. The pencil is the Change listing button, with its reason in the tooltip when
-  it's unavailable, and a row with one has no other action. The lock and warning only explain
-  themselves: those rows have a ⋯ menu instead, with Fix listing when the existing checks offer it,
-  and Change listing disabled with its reason. Either action opens the same inline card below the row. A refusal from opening
-  either card stays visible when a filter hides its row. The ticker, exchange and ISIN never wrap;
+  precedence when both apply. The legend names
+  all three statuses. The icon is the row's only control, Change listing, whichever status it shows, with its reason in the tooltip when
+  it's unavailable. It opens an inline card below the row. For a listing with imported activities, or
+  archived accounts to review, that's the guided change this spec calls Fix listing (§7.3), and the card starts by saying what steps it takes. A refusal from opening
+  the card stays visible when a filter hides its row. The ticker, exchange and ISIN never wrap;
   a name that doesn't fit does, so a long one doesn't widen the table. The refusal stays when
   that listing is missing; a different listing returning for the same ISIN clears it.
   An add-on buy or sell on its recorded asset ID, or on an
@@ -787,7 +785,7 @@ without uninstalling it to regain access.
   then the asset's owner key is deleted if it's still this ISIN's (a crash between leaves an owner
   key no mapping names, which isn't believed); the mapping is re-read right before its write. The
   next import resolves a new asset. After clearing a legacy block-deal listing’s asset, choose its replacement with
-  the row’s pencil, or its ⋯ if it has none, under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
+  the icon before its ticker under Settings → Confirmed listings. An asset only an unfinished batch's mark names (its bindings,
   §7.2: the mark was written, and the last zone read stopped the send, say, before the import could
   record it on the mapping) has no binding to clear: once deleted, the drop is refused with
   `asset-bound-deleted` ("An earlier import of these files sent, or was about to send, a security's
@@ -1527,7 +1525,8 @@ Forget the account.
 
 ### Fix listing
 
-**Fix listing…** opens the same listing search as Change and marks the current listing. Picking a
+Changing a listing with imported activities, or with archived accounts to review, opens the same listing search as any
+change, marks the current listing and says what steps it takes. Picking a
 replacement and continuing reads Wealthfolio. It makes no writes. An affected account holds an
 add-on trade on the old asset or listing. The guide names each affected account and counts all its
 add-on activities, including cash and trades on other listings. It marks accounts with saved PMS
@@ -1586,9 +1585,9 @@ PMS trades. A trade moved to an archived account without an add-on record is hid
    or tries to write a mapping does not trigger a Fix notice.
 
 The guide keeps the choice, accounts and acknowledgement on the page. If it closes or the page
-reloads, start the row’s **⋯ → Fix listing…** again while the old trades remain. Keep the names of the accounts
+reloads, use the row’s icon again while the old trades remain. Keep the names of the accounts
 marked as having saved PMS history. Once the imports are gone, use **Forget this account…** for
-those accounts. Use the row’s pencil if it has one, or **⋯ → Fix listing…** to review archived accounts.
+those accounts, then the row’s icon again.
 If a Forget was interrupted, use the same Forget action to finish it. If the mapping write
 already landed, the listing has switched. An old owner key left by a lost reply has no effect
 because the mapping no longer names it. Run Fix listing in one tab. A write from another tab
@@ -1725,8 +1724,8 @@ delete the add-on activities in the account, finish Forget, and import again fro
    A saved asset binding or a stored trade found for this drop counts as a recorded import. An
    asset named only in an unfinished batch does not count. The list shows the exchange and ticker
    ("NSE · TICKER" or "BSE · TICKER") and the name from the statement. Above
-   the list, before a new import, it points to the pencil, or the ⋯ of a row without one, under Settings → Confirmed listings for a
-   wrong one, and says what switching takes after import: **⋯ → Fix listing…**, deleting all the
+   the list, before a new import, it points to the icon before the ticker under Settings → Confirmed listings for a
+   wrong one, and says what changing one takes after import: deleting all the
    add-on's activities in the affected accounts in Wealthfolio, and re-importing from inception the
    accounts whose saved PMS history was forgotten. On recovery the screen explains there
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
@@ -1797,8 +1796,7 @@ Step 8's reading of the page:
   account, whatever rows a later read adds or drops around it. Account and listing results can
   appear at different times. After 30 seconds without an account or mapping result, or on a rejected
   read, the affected section clears its rows. Below the accounts is the confirmed
-  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and an
-  unlabeled Actions column. It starts in ascending Ticker order. Press a column label to sort
+  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange and ISIN. It starts in ascending Ticker order. Press a column label to sort
   ascending, descending, then off: off returns to ticker ascending, then ISIN. A new column
   starts ascending; only one sort is active. The Ticker menu also sorts by status; its header then shows Status and its direction. The table
   can scroll sideways in a narrow view and uses Wealthfolio's native header band, hover and borders.
@@ -1823,9 +1821,8 @@ Step 8's reading of the page:
   discrepancies. The statuses can appear while those details are still loading. These display
   reads have their own 30-second deadline. Each result can appear as it arrives. A failure or an
   expired display read leaves only the affected details blank.
-  Rows with a matching imported trade show a lock with the tooltip "Locked: has imported activities".
-  They offer Fix listing when the rest of the checks pass. Rows that need archived accounts reviewed
-  also offer Fix listing. A record showing an unfinished import or Forget disables Change listing on
+  Rows with a matching imported trade show a lock, whose tooltip says that changing it takes steps.
+  A record showing an unfinished import or Forget disables Change listing on
   each row and shows
   one reason above the table, even if a later account record read fails or expires. If the status
   scan expires or cannot finish its checks, the table keeps the mappings, locks and unfinished
@@ -1843,19 +1840,18 @@ Step 8's reading of the page:
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
   the existing refresh after writes. While it does, a listing that hasn't changed keeps the name and BSE
-  scrip note it last showed. It keeps its status icon unless its recorded asset changed, with its pencil or
-  ⋯ off until its status is read, and its price symbols only while it has the same recorded asset.
+  scrip note it last showed. It keeps its status icon unless its recorded asset changed, off
+  until its status is read, and its price symbols only while it has the same recorded asset.
   Pressing "Change listing" runs `changeBlock` without the table's
-  deadline and either shows its reason or opens the first-run listing card. Change, opened from the
-  pencil, and Fix, opened from the row's menu, focus the checking status, then the card's search box; Fix's preview focuses
-  its guide. A refusal of the initial opening check or Close returns focus to that row's pencil or menu button
-  when it is enabled and visible and the statuses aren't being read (which can swap the two); otherwise it focuses a notice already above the table (including
+  deadline and either shows its reason or opens the first-run listing card. Either way, the change
+  focuses the checking status, then the card's search box; Fix's preview focuses
+  its guide. A refusal of the initial opening check or Close returns focus to that row's icon
+  when it is enabled and visible; otherwise it focuses a notice already above the table (including
   a refusal for a filtered-out row), the row's detail notice if visible and not filtered out, or the
   Confirmed listings table. A filtered row's detail notice is skipped as it moves above the table.
   A confirmation refusal stays on the card; Close still returns focus. A pending focus move is
-  cancelled when the user focuses another element outside that row's menu button, detail row and
-  menu popup (for example the row's status icon, the pencil that opened the card included, its
-  price-symbol icon, or another row), or leaves the add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
+  cancelled when the user focuses another element outside that row's detail row
+  (for example the icon that opened the card, the row's price-symbol icon, or another row), or leaves the add-on. Clicking plain text that leaves focus on the document body, such as the Settings heading,
   does not cancel it.
   A row with a recorded
   asset shows any price symbol mappings (§5) under the name. One line points to
@@ -1869,10 +1865,10 @@ Step 8's reading of the page:
   again and the page checks its drop again, with the same exceptions as for account actions. The confirmation message survives those reads,
   including while its row is unavailable. A search, dismissal, Settings action or new drop
   clears the message. This is `listing-spelling`'s way out: release the
-  unsent import, then use the row’s pencil, or its ⋯ if it has none, under Settings → Confirmed listings. The panel is off while an import runs,
+  unsent import, then use the icon before the ticker under Settings → Confirmed listings. The panel is off while an import runs,
   and while a change is being confirmed. A listing card's button or Enter outside input method
   composition starts a search. The iframe's sandbox omits `allow-forms` in 3.14.0.
-  **Fix listing…** uses the same card and shows the current ticker as text. **Continue** names the
+  Fix listing uses the same card, after the steps it takes, and shows the current ticker as text. **Continue** names the
   archived accounts first when applicable, then names the affected accounts and explains how to
   delete the imported activities in Wealthfolio. Closing the guide or taking a write turn cancels
   any in-flight guide reads, including a pending account lookup that outlasts **Check again**.

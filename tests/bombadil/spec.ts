@@ -51,7 +51,7 @@ const spellingIsin = "INE000X01014";
 /** The pencil says when it can be used, and an open card is usable after the refusal. */
 const changeOffered = extract((s) => {
   if (s.document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]')) return false;
-  return s.document.querySelector(`[data-mapping="${spellingIsin}"] [data-change-available]`) !== null
+  return s.document.querySelector(`[data-mapping="${spellingIsin}"] [data-change-available="change"]`) !== null
     || (s.document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") !== "true"
       && s.document.querySelector(`[data-mapping-detail="${spellingIsin}"] [data-listing-card]`) !== null);
 });

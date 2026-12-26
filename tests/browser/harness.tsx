@@ -746,7 +746,7 @@ function observeSpellingRelease() {
     if (spelling.seen) spelling.pending = true;
   }
   if (spelling.pending && !refused) {
-    const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
+    const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available="change"]`);
     const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
     if (trigger || (card && settings?.getAttribute("aria-busy") !== "true")) spelling.pending = false;
   }

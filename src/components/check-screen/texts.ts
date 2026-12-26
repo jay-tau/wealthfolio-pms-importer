@@ -149,8 +149,8 @@ export const TEXT = {
   holdingsAfter: "After the import, the add-on waits for Wealthfolio's holdings to match the statement.",
   lockingListingsTitle: "Listings with no imported activities recorded yet",
   lockingListingsHints: [
-    "Check these before you import. To change one, use its pencil, or its ⋯ if it has none, under Settings → Confirmed listings.",
-    "Importing locks them. To switch one after that, use its ⋯ → Fix listing… there. You'd have to delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten.",
+    "Check these before you import. To change one, use the icon beside its ticker under Settings → Confirmed listings.",
+    "After you import, changing one takes more steps: you'd have to delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten.",
   ],
   archivedMayHoldTrades: "There are archived accounts that may hold PMS trades.",
   recoveryListingsHint: "This import is unfinished, so Settings can't change listings.",
@@ -191,8 +191,16 @@ export const TEXT = {
   forgetNo: "Keep it",
   listingsTitle: "Confirmed listings",
   listingsReadFailed: "Couldn't read the confirmed listings.",
-  lockedListing: "Locked: has imported activities",
+  lockedListing: "It has imported activities, so changing it takes steps",
   changeListing: "Change listing",
+  // Said before the guide has looked: it alone establishes which accounts are affected, and asks about archived ones first.
+  changeSteps: (symbol: string) => `If activities for ${symbol} are imported, changing its listing takes three steps:`,
+  changeStepList: [
+    "Pick the right listing here and choose Continue. If any account is archived, you're asked about those first.",
+    "In Wealthfolio, delete this add-on's activities, only from the accounts the guide then lists as having them.",
+    "Come back, choose Check again and switch. Then import again from inception the accounts whose saved history was forgotten.",
+  ],
+  changeArchived: "An archived account may hold trades for this listing. Pick the right listing here; the next step names the archived accounts.",
   listingNotChecked: "Not checked yet",
   listingChangesUnproven: "Couldn't check which listings can change. An account or its trades may be unavailable.",
   listingPrices: (symbol: string) => `Price symbol ${symbol}`,
