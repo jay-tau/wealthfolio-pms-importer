@@ -18,15 +18,17 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type FirstRunState, type HostAccount, type HostDeps, type ListingOption, type ListingQuestion, type ListingSuggestions, type StoredListing, HostError, chooseAccount, confirmListing,
-  createAccount, firstRunState, rankResults, readListing, repairListing, reconcileCreate, searchListings, serializeListing, suggestListings,
+  createAccount, firstRunState, rankResults, readListing, repairListing, reconcileCreate, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
-import { type Batch, ConfirmProgress, LateCancel } from "./confirm-progress.tsx";
+import { CancelRead, useLateRead } from "./late-cancel.tsx";
 import { Fold } from "./fold.tsx";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
+import { MatchList, type MatchRow } from "./match-list.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
-import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, SAVING, listingsConfirmed, manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
+import { ACCOUNT_NAME_LENGTH, CONFIRM_REFUSED, CREATE_NOT_REMEMBERED, CREATE_PENDING, CREATE_UNCERTAIN, MATCHES, SAVING, STOP, STOP_NOW, STOPPING, confirmingListing, confirmingListings, listingsConfirmed,
+  manualListingCount, unconfirmedCreateWarning } from "./texts.ts";
 
 /** An error as the screen says it: a host error's fixed text, or a fixed sentence; never a thrown value's text. */
 export const problemText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
@@ -62,13 +64,28 @@ interface CardState {
   refusal?: string;
 }
 
-/** The card whose own confirmation runs, as it was when pressed. It stays until the answer is settled, then folds away. */
+/** The card whose own confirmation runs, as it was when pressed. It stays until the answer is settled, then folds away (in the list, under its line). */
 interface Closing {
   question: ListingQuestion;
   card: CardState;
-  /** Confirm all matched was offered then: it stays, off, as long as the card does. */
-  matched: boolean;
   saving: boolean;
+  /** What a line of the list is being confirmed as. */
+  line?: ListingOption;
+}
+
+/** A line of the list, and the listing it's confirmed as, or was sent to be. */
+interface Line {
+  question: ListingQuestion;
+  option: ListingOption;
+}
+
+/** Confirm all's run: how many of its listings are confirmed, and the one being confirmed. */
+interface Batch {
+  done: number;
+  total: number;
+  line?: Line;
+  /** Stop was pressed: the listing being confirmed is the last. */
+  stopping?: boolean;
 }
 
 const ids = new WeakMap<object, number>();
@@ -102,21 +119,39 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [manualCards, setManualCards] = useState<ReadonlySet<string>>(new Set());
   const [cards, setCards] = useState<Record<string, CardState>>({});
   const [closing, setClosing] = useState<Closing | undefined>(undefined);
-  /** Confirm all matched's progress: it takes the cards' place while it runs, and stays if it answered all there was. */
   const [batch, setBatch] = useState<Batch | undefined>(undefined);
+  /**
+   * The list's lines opened to change, each with the result set it had, until their results have folded
+   * away again. One being confirmed keeps its results as they were (`sent`): they fold away once it's saved.
+   */
+  const [opened, setOpened] = useState<ReadonlyMap<string, { search: number; closing?: boolean; sent?: { card: CardState; option: ListingOption } }>>(new Map());
+  /** The lines sent to be confirmed. `saved` once a read shows storage has that listing: only then are they ticked, and they stay. */
+  const [sent, setSent] = useState<ReadonlyMap<string, Line & { saved: boolean }>>(new Map());
+  /** Every first search has an answer: only then do the securities to pick move out of the list, all at once. */
+  const [sorted, setSorted] = useState(false);
   const stopBatch = useRef(false);
   /** How many listings the running batch has confirmed, and what a screen reader hears once it ends. */
   const batchDone = useRef<number>(undefined);
   const [batchSaid, setBatchSaid] = useState("");
   const questions = useRef<HTMLDivElement>(null);
   const recovery = useRef<HTMLParagraphElement>(null);
-  /** The progress went while it had the focus: the questions that come back take it, or with none, the way to read again. */
+  /** Confirm all's button, which is Stop while it runs. It keeps the focus; gone at the end, the way to read again takes it, or the questions. */
+  const batchButton = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
   useLayoutEffect(() => {
     if (batch || !refocus.current) return;
     refocus.current = false;
-    (questions.current ?? recovery.current)?.focus({ preventScroll: true });
+    if (!batchButton.current || batchButton.current.style.visibility === "hidden") (recovery.current ?? questions.current)?.focus({ preventScroll: true });
   }, [batch]);
+  /** A line that left the list with the focus in it: its own card takes it, or the questions. */
+  const lineLeft = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    const isin = lineLeft.current;
+    if (isin === undefined) return;
+    lineLeft.current = undefined;
+    const card = questions.current?.querySelector<HTMLElement>(`[data-question="${isin}"]`);
+    (card ?? questions.current ?? recovery.current)?.focus({ preventScroll: true });
+  });
   /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<HostAccount | undefined>(undefined);
@@ -124,6 +159,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [stale, setStale] = useState(false);
   /** A read in flight: one at a time. */
   const [reading, setReading] = useState(false);
+  /** The latest read's number. */
+  const [readNumber, setReadNumber] = useState(0);
+  const lateRead = useLateRead(reading ? readNumber : undefined);
   /**
    * A create for this client that may still land (the host layer's createPending, kept with the
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
@@ -154,13 +192,14 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const currentQuestions = useRef<readonly ListingQuestion[]>([]);
 
   /**
-   * Runs a search for a card (`fresh`: a new result set, which clears the last refusal), or ranks its
+   * Runs a search for a card (`fresh`: a new result set, which clears the last refusal, unless it's
+   * "again", the automatic one a closed line goes back to), or ranks its
    * results again (not fresh: the set, its pick and the refusal stay); only the card's latest lands.
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string, readCurrent?: () => boolean) => {
-    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
+  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean | "again", name: string, readCurrent?: () => boolean) => {
+    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean | "again"): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
       const previous = settledNow.current.get(isin);
@@ -169,7 +208,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       setCards((c) => {
         const was = c[isin] ?? { searching: true, search: 0 };
         const ranking = !fresh && !was.searching;
-        return { ...c, [isin]: { ...was, searching: !ranking, ranking, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
+        return { ...c, [isin]: { ...was, searching: !ranking, ranking, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh === true ? { refusal: undefined } : {}) } };
       });
       const active = () => !retired.current && isCurrent?.() !== false && readCurrent?.() !== false && latest.current.get(isin) === id;
       return run(active).then(
@@ -236,8 +275,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     resolvedAccount.current = undefined;
     const mine = ++epoch.current;
     setReading(true);
-    // A read of its own (Refresh, a Settings change) starts over: a finished batch's line goes.
-    if (!acting.current) setBatch(undefined);
+    setReadNumber(mine);
     let cancelled = false;
     let stop!: () => void;
     const stopped = new Promise<undefined>((resolve) => {
@@ -279,6 +317,19 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       }
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
+      // A line is confirmed while storage has the listing it was sent with, however that landed. Asked again, or on another listing, it isn't one.
+      const questionOf = (isin: string) => fresh.listingQuestions.find((question) => question.isin === isin);
+      const isSaved = (isin: string, { listing }: ListingOption) => {
+        const now = fresh.listings?.[isin];
+        return now !== undefined && listing !== undefined && sameListing(now, listing) && !questionOf(isin);
+      };
+      setSent((before) => new Map([...before].filter(([isin, { option }]) => isSaved(isin, option)).map(([isin, line]) => [isin, { ...line, saved: true }])));
+      // A line still asked stays open. One confirmed keeps its entry until its results have folded; any other, gone or with a card of its own now, isn't open.
+      setOpened((before) => new Map([...before].flatMap(([isin, { sent, ...line }]) => {
+        const question = questionOf(isin);
+        if (question) return question.mapping ? [] : [[isin, line] as const];
+        return sent && isSaved(isin, sent.option) ? [[isin, { sent, ...line }] as const] : [];
+      })));
       setState(fresh);
       const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
       setPendingCreateName(pendingName);
@@ -366,17 +417,21 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     };
   }, []);
 
+  const searchAutomatically = useCallback((q: ListingQuestion, fresh: true | "again" = true) => {
+    void searchFor(q.isin, (active) => suggestListings(deps.host, q.isin, q.name, undefined,
+      () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
+      () => active() &&
+        currentQuestions.current.some((question) => question.isin === q.isin)), fresh, q.name);
+  }, [deps, searchFor]);
+
   // Each card's automatic search runs once.
   useEffect(() => {
     for (const q of currentQuestions.current) {
       if (searchedCards.current.has(q.isin)) continue;
       searchedCards.current.add(q.isin);
-      searchFor(q.isin, (active) => suggestListings(deps.host, q.isin, q.name, undefined,
-        () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
-        () => active() &&
-          currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
+      searchAutomatically(q);
     }
-  }, [deps, state, searchFor, isCurrent]);
+  }, [state, searchAutomatically]);
 
   const account = state?.account;
   // Local answers are set only during a write and cleared by the read after it: they stand in for
@@ -411,7 +466,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       if (reconcile && !retired.current) await reload();
       setBusy(false);
       if (batchDone.current !== undefined) setBatchSaid(listingsConfirmed(batchDone.current));
-      setBatch((b) => b && b.done === b.total && currentQuestions.current.length === 0 ? b : undefined);
+      refocus.current = batchButton.current !== null && batchButton.current === document.activeElement;
+      setBatch(undefined);
       // An answered card folds away now; one still asked is simply shown.
       setClosing((c) => c && !currentQuestions.current.some(({ isin }) => isin === c.question.isin) ? { ...c, saving: false } : undefined);
       acting.current = false;
@@ -467,11 +523,19 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   // C2's period gate: nothing is asked for files outside the dates the add-on handles.
   if (state.outOfRange) return <p role="alert" className="text-destructive text-sm">{OUT_OF_RANGE}</p>;
   // A refusal is the card's own (not a search's): rankings and reads after it keep it.
-  const confirm = async (question: ListingQuestion, option?: ListingOption, batch = false) => {
+  const confirm = async (question: ListingQuestion, option: ListingOption | undefined, batch: boolean, listed: boolean) => {
     const { isin, mapping } = question;
     const approved = option?.listing ?? mapping;
     if (approved) approvedListings.current.set(isin, approved);
     else approvedListings.current.delete(isin);
+    // Sent once its mapping is about to be written: a failure before that wrote nothing.
+    let wrote = false;
+    const markSent = () => {
+      wrote = true;
+      if (listed && option) setSent((before) => new Map(before).set(isin, { question, option, saved: false }));
+    };
+    /** Nothing was saved from here: its line, if open, is open as before. */
+    const unsend = () => setOpened((before) => { const { sent, ...line } = before.get(isin) ?? { search: 0 }; return sent ? new Map(before).set(isin, line) : before; });
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
     let lostReply = false;
@@ -485,16 +549,23 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       const result = !option && question.repairable && mapping
         ? await repairListing(deps.host, deps.locks, isin, mapping)
         : latestOption && latestOption.blocked.length === 0
-          ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping })
+          ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping, onMappingWrite: markSent })
           : { ok: false, reason: "changed" } as const;
-      if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
+      if (!result.ok) {
+        refusal = CONFIRM_REFUSED[result.reason];
+        // Refused after its mapping was written (its owner changed since, say): as with a lost reply, what storage has decides.
+        lostReply = wrote;
+        if (!wrote) unsend();
+      }
       else {
         confirmed = result.listing;
+        markSent();
         closeCard(isin);
         setAnswered((answers) => new Set([...answers, isin]));
       }
     } catch (error) {
       lostReply = true;
+      if (!wrote) unsend();
       refusal = problemText(error);
     }
     if (batch && confirmed && !retired.current && isCurrent?.() !== false) {
@@ -536,8 +607,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
-    // Counted once storage shows it, even if the batch can't go on from here.
-    if (batch && !refusal && refreshed !== "read-failed") {
+    // Counted once storage shows it, as its tick is, even if the batch can't go on from here: but not one it was refused, which another tab saved.
+    const stored = refreshed === "read-failed" || !(confirmed || (lostReply && wrote)) ? undefined : reconciledListings.current?.[isin];
+    if (batch && approved && stored && sameListing(stored, approved) && !currentQuestions.current.some((question) => question.isin === isin)) {
       const done = batchDone.current = (batchDone.current ?? 0) + 1;
       setBatch((b) => b && { ...b, done });
     }
@@ -547,7 +619,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     const card = cards[question.isin];
     const suggestions = rendered ? (card?.searching ? undefined : card?.suggestions) : settledNow.current.get(question.isin);
     if (!suggestions || suggestions === "searching" || suggestions.preselected === undefined ||
-      question.mapping || manualCards.has(question.isin)) return [];
+      question.mapping || manualCards.has(question.isin) || opened.has(question.isin) || sent.has(question.isin)) return [];
     const option = suggestions.options[suggestions.preselected];
     return option && option.blocked.length === 0 ? [{ question, option }] : [];
   });
@@ -561,17 +633,159 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     return chosen === undefined || options[chosen]?.blocked.length !== 0;
   }).length;
 
+  // The list holds the securities still searched, those matched, those confirmed in it, and, until every
+  // first search has an answer, those the user has to pick: they move out together, once, so results that
+  // land one by one don't push the page about. The rest have a card of their own above it.
+  if (!sorted && listingQuestions.length > 0 && listingQuestions.every(({ isin, mapping }) => mapping || cards[isin]?.suggestions)) setSorted(true);
+  const isMatched = (isin: string) => renderedMatches.some(({ question }) => question.isin === isin);
+  const isListed = ({ isin, mapping }: ListingQuestion) => !mapping &&
+    (opened.has(isin) || sent.has(isin) || isMatched(isin) || !cards[isin]?.suggestions || (!manualCards.has(isin) && (!sorted || cards[isin].searching)));
+  const byIsin = (a: ListingQuestion, b: ListingQuestion) => (a.isin < b.isin ? -1 : 1);
+  const isAsked = (isin: string) => listingQuestions.some((q) => q.isin === isin);
   /** The card being confirmed, once storage no longer asks for it. */
-  const kept = closing && !listingQuestions.some(({ isin }) => isin === closing.question.isin) ? closing : undefined;
-  const shownQuestions = kept ? [...listingQuestions, kept.question].sort((a, b) => (a.isin < b.isin ? -1 : 1)) : listingQuestions;
+  const kept = closing && !closing.line && !isAsked(closing.question.isin) ? closing : undefined;
+  const cardQuestions = [...listingQuestions.filter((q) => !isListed(q)), ...(kept ? [kept.question] : [])].sort(byIsin);
+  /** The line being confirmed: it stays until its answer is settled, unless a read finds it a mapping of another kind, which gets a card to settle. */
+  const saving = batch?.line ?? (closing?.saving && closing.line ? { question: closing.question, option: closing.line } : undefined);
+  const settled = [...sent.values(), ...(saving && !sent.has(saving.question.isin) ? [saving] : [])].map(({ question }) => question);
+  const listed = [...listingQuestions.filter(isListed), ...settled.filter(({ isin }) => !isAsked(isin))].sort(byIsin);
   const ranking = listingQuestions.some(({ isin }) => cards[isin]?.ranking);
+
+  const without = <K, V>(map: ReadonlyMap<K, V>, key: K) => new Map([...map].filter(([k]) => k !== key));
+  const openLine = (isin: string) => {
+    setOpened((before) => new Map(before).set(isin, { search: cards[isin]?.search ?? 0 }));
+  };
+  /**
+   * Back to what the automatic search found: searched again if the user searched for something else. Why
+   * its last confirmation was refused stays, on the line. Until its results have folded away it's still
+   * open to Confirm all: what they show isn't what would be saved.
+   */
+  const closeLine = (q: ListingQuestion) => {
+    const searched = cards[q.isin]?.search !== opened.get(q.isin)?.search;
+    setOpened((before) => { const was = before.get(q.isin); return was ? new Map(before).set(q.isin, { ...was, closing: true }) : before; });
+    setManualCards((before) => new Set([...before].filter((isin) => isin !== q.isin)));
+    setCards((before) => before[q.isin] ? { ...before, [q.isin]: { ...before[q.isin], pick: undefined } } : before);
+    if (searched) searchAutomatically(q, "again");
+  };
+  const confirmAll = () => renderedMatches.length > 0 && void act(async () => {
+    const approved = renderedMatches;
+    let reconciled = false;
+    stopBatch.current = false;
+    batchDone.current = 0;
+    setBatchSaid(confirmingListings(approved.length));
+    setBatch({ done: 0, total: approved.length });
+    for (const { question, option } of approved) {
+      if (retired.current || stopBatch.current) break;
+      setBatch((b) => b && { ...b, line: { question, option } });
+      const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
+      if (!next?.option.listing || !option.listing ||
+        serializeListing(next.option.listing) !== serializeListing(option.listing)) {
+        if (!reconciled) await reload();
+        break;
+      }
+      // Each confirmation reconciles once. A failed read needs the user’s retry.
+      if (!await confirm(next.question, next.option, true, true)) break;
+      reconciled = true;
+    }
+  }, false);
+  const stopAll = () => {
+    if (batch?.stopping) {
+      cancelLookup();
+      return;
+    }
+    stopBatch.current = true;
+    setBatch((b) => b && { ...b, stopping: true });
+  };
+  /** A security's results: a card of its own, or (`bare`) under its line in the list. */
+  const listingCard = (q: ListingQuestion, bare: boolean) => {
+    const answeredCard = isAsked(q.isin) ? undefined : bare ? opened.get(q.isin)?.sent?.card : q.isin === closing?.question.isin ? closing.card : undefined;
+    const card = answeredCard ?? cards[q.isin] ?? { searching: true, search: 0 };
+    const saving = closing?.saving === true && closing.question.isin === q.isin;
+    const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
+    /** This card's own confirmation (`option`), or its repair. */
+    const answer = (option?: ListingOption) => void act(async () => {
+      const shown = { ...card, refusal: undefined, searchProblem: undefined };
+      setClosing({ question: q, card: shown, saving: true, ...(bare ? { line: option } : {}) });
+      if (bare && option) setOpened((before) => { const line = before.get(q.isin); return line ? new Map(before).set(q.isin, { ...line, sent: { card: shown, option } }) : before; });
+      await confirm(q, option, false, bare);
+    }, false);
+    return (
+      <>
+        {q.mapping && !q.repairable && (
+          <p>The saved listing belongs to another security. Choose a replacement and confirm it on this card.</p>
+        )}
+        {q.repairable && q.mapping && (
+          <button type="button" disabled={locked || answeredCard !== undefined} onClick={() => answer()}>
+            Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}
+          </button>
+        )}
+        <ListingCard
+          bare={bare}
+          isin={q.isin}
+          name={q.name}
+          suggestions={card.suggestions}
+          searching={card.searching}
+          ranking={card.ranking}
+          busy={locked || answeredCard !== undefined}
+          searchId={card.search}
+          pick={card.pick}
+          progress={saving && <>
+            <span role="status" className="text-muted-foreground text-sm">{SAVING}</span>
+            {lateRead && <CancelRead onCancel={cancelLookup} />}
+          </>}
+          {...(problem ? { problem } : {})}
+          onSearch={(text) => {
+            if (retired.current || isCurrent?.() === false) return;
+            setManualCards((current) => new Set([...current, q.isin]));
+            void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
+          }}
+          onPick={(pick) => {
+            setCards((current) => current[q.isin] ? { ...current, [q.isin]: { ...current[q.isin], pick } } : current);
+            setManualCards((current) => new Set([...current, q.isin]));
+          }}
+          onConfirm={answer}
+        />
+      </>
+    );
+  };
+  const rows = listed.map((q): MatchRow => {
+    const { isin, name } = q;
+    const card = cards[isin];
+    const asked = isAsked(isin);
+    const isSaving = saving?.question.isin === isin;
+    // What it's confirmed as, being confirmed as, or was sent as; otherwise what Confirm all would confirm it as.
+    const answer = isSaving ? saving : sent.get(isin);
+    const found = card?.searching ? undefined : card?.suggestions;
+    const option = answer?.option ?? (found?.preselected === undefined ? undefined : found.options[found.preselected]);
+    const line = opened.get(isin);
+    return {
+      isin, name, option, search: card?.search ?? 0, onOpen: () => openLine(isin), onClose: () => closeLine(q), onLeave: () => { lineLeft.current = isin; },
+      // (A read that finds it still asked, or saved, settles what was sent.)
+      state: isSaving ? "saving" : sent.has(isin) ? (sent.get(isin)!.saved ? "saved" : "unsettled") : option ? "matched" : !card || card.searching ? "searching" : "unsure",
+      // A question no longer asked has its refusal above the questions, with a way to dismiss it.
+      problem: asked ? [card?.refusal, card?.searchProblem].filter(Boolean).join(" ") || undefined : undefined,
+      open: line !== undefined && !line.closing && (asked || (isSaving && !batch)),
+      onFolded: () => {
+        setOpened((before) => before.get(isin)?.closing || !asked ? without(before, isin) : before);
+        setClosing((c) => c?.question.isin === isin && !c.saving ? undefined : c);
+      },
+      children: opened.has(isin) && listingCard(q, true),
+    };
+  });
+  /** What's being confirmed shows its own Cancel, while its card or its open line is there: a read can move it, or take it away. */
+  const savingInView = closing?.saving === true && [...cardQuestions, ...rows.filter(({ open }) => open)].some(({ isin }) => isin === closing.question.isin);
+  const toMatch = renderedMatches.length;
+  const counted = batch
+    ? batch.stopping ? STOPPING : batch.done < batch.total ? confirmingListing(batch.done + 1, batch.total) : listingsConfirmed(batch.total)
+    : rows.every(({ state }) => state === "saved") ? listingsConfirmed(rows.length)
+    : MATCHES.count(toMatch, rows.filter(({ state }) => state === "searching").length, rows.filter(({ state }) => state === "saved").length);
 
   const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
     <div className="flex flex-col gap-4">
       <span role="status" className="sr-only">{batchSaid}</span>
-      {reading && !batch && !closing?.saving && <LateCancel onCancel={cancelLookup} />}
+      {lateRead && !batch && !savingInView && <CancelRead onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {orphanRefusal &&
         <p role="alert" className="text-destructive text-sm">{orphanRefusal.text}{" "}
@@ -650,88 +864,33 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           {state.oneDeviceNote && <OneDeviceNote />}
         </>
       )}
-      {batch && (
-        <ConfirmProgress batch={batch} running={busy} onLeave={() => { refocus.current = true; }} onStopNow={reading ? cancelLookup : undefined} onStop={() => {
-          stopBatch.current = true;
-          setBatch((b) => b && { ...b, stopping: true });
-        }} />
-      )}
-      {shownQuestions.length > 0 && <div ref={questions} tabIndex={-1} className="flex flex-col gap-4 outline-none" hidden={batch !== undefined}>
-        <Fold show={listingQuestions.length > 0 || kept?.saving === true}>
-          <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>
-        </Fold>
-        <Fold show={renderedMatches.length > 0 || (kept?.saving === true && kept.matched)}>
-          <Button type="button" disabled={locked || ranking} onClick={() => void act(async () => {
-            const approved = renderedMatches;
-            let reconciled = false;
-            stopBatch.current = false;
-            batchDone.current = 0;
-            setBatch({ done: 0, total: approved.length });
-            for (const { question, option } of approved) {
-              if (retired.current || stopBatch.current) break;
-              const next = matched(currentQuestions.current).find((candidate) => candidate.question.isin === question.isin);
-              if (!next?.option.listing || !option.listing ||
-                serializeListing(next.option.listing) !== serializeListing(option.listing)) {
-                if (!reconciled) await reload();
-                break;
-              }
-              // Each confirmation reconciles once. A failed read needs the user’s retry.
-              if (!await confirm(next.question, next.option, true)) break;
-              reconciled = true;
-            }
-          }, false)}>Confirm all matched</Button>
-        </Fold>
-        <Fold show={needsManualPick > 0}>
+      {(cardQuestions.length > 0 || rows.length > 0 || batch) && <div ref={questions} tabIndex={-1} className="flex flex-col gap-4 outline-none">
+        <Fold show={sorted && needsManualPick > 0}>
           <p role="status" className="text-sm">{manualListingCount(needsManualPick)}</p>
         </Fold>
-        {shownQuestions.map((q) => {
-          const answeredCard = q === kept?.question ? kept.card : undefined;
-          const card = answeredCard ?? cards[q.isin] ?? { searching: true, search: 0 };
-          const saving = closing?.saving === true && closing.question.isin === q.isin;
-          const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
-          /** This card's own confirmation (`option`), or its repair. */
-          const answer = (option?: ListingOption) => void act(async () => {
-            setClosing({ question: q, card: { ...card, refusal: undefined, searchProblem: undefined }, matched: renderedMatches.length > 0, saving: true });
-            await confirm(q, option);
-          }, false);
-          return (
-            <Fold key={q.isin} live show={!answeredCard || saving} onFolded={() => setClosing(undefined)}>
-              {q.mapping && !q.repairable && (
-                <p>The saved listing belongs to another security. Choose a replacement and confirm it on this card.</p>
-              )}
-              {q.repairable && q.mapping && (
-                <button type="button" disabled={locked || answeredCard !== undefined} onClick={() => answer()}>
-                  Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}
-                </button>
-              )}
-              <ListingCard
-                isin={q.isin}
-                name={q.name}
-                suggestions={card.suggestions}
-                searching={card.searching}
-                ranking={card.ranking}
-                busy={locked || answeredCard !== undefined}
-                searchId={card.search}
-                pick={card.pick}
-                progress={saving && <>
-                  <span role="status" className="text-muted-foreground text-sm">{SAVING}</span>
-                  {reading && <LateCancel onCancel={cancelLookup} />}
-                </>}
-                {...(problem ? { problem } : {})}
-                onSearch={(text) => {
-                  if (retired.current || isCurrent?.() === false) return;
-                  setManualCards((current) => new Set([...current, q.isin]));
-                  void searchFor(q.isin, (active) => searchListings(deps.host, q.isin, text, q.name, q.mapping, active), true, q.name);
-                }}
-                onPick={(pick) => {
-                  setCards((current) => current[q.isin] ? { ...current, [q.isin]: { ...current[q.isin], pick } } : current);
-                  setManualCards((current) => new Set([...current, q.isin]));
-                }}
-                onConfirm={answer}
-              />
-            </Fold>
-          );
-        })}
+        <Fold show={cardQuestions.length > 0}>
+          <p className="text-muted-foreground text-sm">An ISIN is shared by the NSE and BSE listings of the same security.</p>
+        </Fold>
+        {cardQuestions.map((q) => (
+          <Fold key={q.isin} live show={q !== kept?.question || kept.saving} onFolded={() => setClosing(undefined)}>
+            <div data-question={q.isin} tabIndex={-1} className="outline-none">{listingCard(q, false)}</div>
+          </Fold>
+        ))}
+        {/* Whatever a read has found, the batch keeps its Stop. */}
+        {(rows.length > 0 || batch) && (
+          <MatchList rows={rows} off={locked} count={counted}>
+            {/* One button, so it keeps its place and the focus. Off until there's a read to stop, and out of sight with nothing to confirm. */}
+            <Button ref={batchButton} type="button" size="sm" variant={batch ? "outline" : "default"} focusableWhenDisabled
+              style={{ visibility: batch || toMatch > 0 ? undefined : "hidden" }}
+              disabled={batch ? !busy || (batch.stopping === true && !reading) : locked || ranking || toMatch === 0}
+              onClick={({ detail }) => {
+                // The second click of a double-click is no Stop, nor, once a quick batch is over, another start.
+                if (detail > 1) return;
+                if (batch) stopAll();
+                else confirmAll();
+              }}>{batch ? batch.stopping ? STOP_NOW : STOP : MATCHES.confirm(toMatch)}</Button>
+          </MatchList>
+        )}
       </div>}
     </div>
   );

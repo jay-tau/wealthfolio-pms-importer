@@ -1044,8 +1044,7 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (!(await readIndex(host)).includes(isin)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, ownerKey)) !== isin) return { ok: false, reason: "changed" };
-    expected?.onMappingWrite?.();
-    await storageWrite(host, listingKey(isin), serializeListing(listing));
+    await storageWrite(host, listingKey(isin), serializeListing(listing), expected?.onMappingWrite);
     let cleanupWarning: true | undefined;
     if (existing) {
       try {

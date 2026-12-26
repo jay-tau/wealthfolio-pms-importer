@@ -153,7 +153,7 @@ async function settle(timeout = 60_000) {
     const state = await h(() => {
       if (document.querySelector('[role="status"][aria-busy="true"], [data-stage]')) return "busy";
       if (document.querySelector("[data-verdict]")) return "checked";
-      if ([...document.querySelectorAll("button")].some((b) => /^(Create account|Confirm this listing|Use this account)$/.test(b.textContent ?? ""))) return "first-run";
+      if ([...document.querySelectorAll("button")].some((b) => /^(Create account|Confirm this listing|Confirm this match|Confirm all \d+|Use this account)$/.test(b.textContent ?? "") && b.style.visibility !== "hidden")) return "first-run";
       if (document.querySelector('[role="alert"]')) return "alert";
       return "busy";
     });
@@ -163,7 +163,14 @@ async function settle(timeout = 60_000) {
   throw new Error("the page didn't settle");
 }
 
-/** Answers the first-run questions as a user would: a new account, then each card's preselected listing. */
+/** The matched listings' list: the button that confirms them together, once it can, and a security's line, or its line until it's confirmed. */
+const confirmAll = () => frame.getByRole("button", { name: /^(Confirm all \d+|Confirm this match)$/, disabled: false });
+const matchLine = (isin) => frame.locator(`[data-match-row][data-isin="${isin}"]`);
+const unconfirmed = (isin) => frame.locator(`[data-match-row][data-isin="${isin}"]:not([data-state="saved"])`);
+/** Opens a matched line's results, to pick from or confirm by itself. */
+const openLine = (isin) => matchLine(isin).getByRole("button", { name: /^(Change the|Pick a) listing for / }).click();
+
+/** Answers the first-run questions as a user would: a new account, then the matched listings together, and any other card's preselected one. */
 async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) {
   const end = Date.now() + 60_000;
   const enabled = frame.locator("button:enabled");
@@ -175,7 +182,7 @@ async function answerFirstRun({ create = true, until = "[data-verdict]" } = {}) 
       await sleep(30);
       continue;
     }
-    const matched = button("Confirm all matched").and(enabled);
+    const matched = confirmAll();
     if (await matched.count()) {
       await matched.click();
       await sleep(30);
@@ -214,7 +221,7 @@ const screen = () => h(() => ({
 /** On-screen text outside the listing details allowed by spec §10. */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const item of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
+  for (const item of copy.querySelectorAll("[data-listing-card], [data-match-names], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);
@@ -2009,7 +2016,7 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
 });
 
 /**
- * The first run, each card's preselected listing but for the ISINs `picks` names: those are searched
+ * The first run, each matched listing but for the ISINs `picks` names: those are searched
  * for (when `search` is given) and the option whose label matches `pick` is confirmed.
  */
 async function firstRunPicking(picks) {
@@ -2017,6 +2024,10 @@ async function firstRunPicking(picks) {
   const act = async () => {
     const createButton = button("Create account");
     if ((await createButton.count()) && (await createButton.isEnabled())) return createButton.click();
+    const toOpen = await frame.locator('[data-match-row]:is([data-state="matched"], [data-state="unsure"])').evaluateAll((lines) => lines
+      .filter((line) => line.querySelector('button[aria-expanded="false"]:enabled')).map((line) => line.dataset.isin));
+    const mine = toOpen.find((isin) => picks[isin]);
+    if (mine) return openLine(mine);
     // The cards that can be answered now, by ISIN and read at one moment: one being saved, or folding
     // away since, can go at any time, but these stay until they're answered.
     const open = await frame.locator("[data-listing-card]").evaluateAll((cards) => cards
@@ -2051,6 +2062,7 @@ async function firstRunPicking(picks) {
       }
       if (await confirm.isEnabled()) return confirm.click();
     }
+    if (open.length === 0 && await confirmAll().count()) return confirmAll().click();
   };
   while (Date.now() < end) {
     if (await frame.locator("[data-verdict]").count()) return;
@@ -4324,9 +4336,9 @@ test("browser turns: Clear all invalidates Confirm all in the same turn", { skip
   await reset();
   await dropFiles(S01());
   await button("Create account").click();
-  await button("Confirm all matched").and(frame.locator("button:enabled")).waitFor();
+  await frame.getByRole("button", { name: "Confirm all 3", disabled: false }).waitFor();
   await button("Clear all").and(frame.locator("button:enabled")).waitFor();
-  await clearThenClickOldAction("Confirm all matched");
+  await clearThenClickOldAction("Confirm all 3");
 });
 
 test("browser turns: the final first-run answer refreshes Settings once and holds writes through the check", { skip }, async () => {
@@ -4334,13 +4346,13 @@ test("browser turns: the final first-run answer refreshes Settings once and hold
   await dropFiles(S01());
   await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
-  await frame.waitForFunction(() => document.querySelectorAll("input[type=radio]:checked").length === 3);
+  await frame.getByRole("button", { name: "Confirm all 3", disabled: false }).waitFor();
   await h(() => {
     window.harness.watchSettingsRefreshes();
     window.harness.watchTurnEnds();
     window.harness.holdCalls("timezone", undefined, "final check");
   });
-  await button("Confirm all matched").click();
+  await confirmAll().click();
   await frame.waitForFunction(() => window.harness.heldCalls("final check") > 0);
   assert.deepEqual(await h(() => window.harness.checkOwners()), ["first-run"]);
   assert.equal(await frame.locator("[data-writing]").count(), 1);
@@ -4354,9 +4366,10 @@ test("browser turns: Settings refreshes after a partial first-run confirmation",
   await dropFiles(S01());
   await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
-  await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
+  await openLine(ISIN.IND);
+  await matchLine(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
   await mappingRow(ISIN.IND).waitFor({ timeout: 10_000 });
-  await card(ISIN.ETF).getByRole("button", { name: "Confirm this listing" }).waitFor();
+  await matchLine(ISIN.ETF).getByRole("button", { name: /^Change / }).waitFor();
   assert.equal(await frame.locator("[data-verdict]").count(), 0);
 });
 
@@ -4410,10 +4423,11 @@ test("browser turns: a first-run write waits for the previous Settings refresh",
   await dropFiles(S01());
   await button("Create account").click();
   await frame.getByText("No listing is confirmed yet.").waitFor();
+  for (const isin of [ISIN.IND, ISIN.POW]) await openLine(isin);
   await h((isin) => window.harness.holdSettingsReadBack(isin), ISIN.IND);
-  await card(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
+  await matchLine(ISIN.IND).getByRole("button", { name: "Confirm this listing" }).click();
   await frame.waitForFunction(() => window.harness.heldCalls("later read-back") > 0);
-  const next = card(ISIN.POW).getByRole("button", { name: "Confirm this listing" });
+  const next = matchLine(ISIN.POW).getByRole("button", { name: "Confirm this listing" });
   assert.equal(await frame.locator("[data-writing]").count(), 1);
   const before = (await h(() => window.harness.calls())).length;
   await next.evaluate((button) => button.click());
@@ -4430,7 +4444,7 @@ test("browser turns: Confirm all locks file controls through read-back", { skip 
   await reset();
   await dropFiles(S01());
   await button("Create account").click();
-  const confirm = button("Confirm all matched");
+  const confirm = confirmAll();
   await confirm.waitFor();
   await h(() => window.harness.holdCalls("storageGet", "salt", "bulk read-back"));
   await confirm.click();
@@ -4447,7 +4461,8 @@ test("browser turns: Confirm all locks file controls through read-back", { skip 
 test("browser turns: Clear all rejects a same-turn typed listing search", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  const listing = card(ISIN.IND);
+  await openLine(ISIN.IND);
+  const listing = matchLine(ISIN.IND);
   await listing.getByRole("textbox").fill("EXSTALE");
   await h(() => { window.staleSearch = window.harness.holdEmptyListingSearch("EXSTALE"); });
   await listing.getByRole("button", { name: "Search", exact: true }).evaluate((search) => {
@@ -4514,7 +4529,7 @@ test("browser turns: Clear all stops first-run discovery after a held query", { 
   await dropFiles(S01());
   await frame.waitForFunction(() => window.heldListingSearch.queries.includes("EXIND"));
   await button("Clear all").click();
-  await frame.locator("[data-listing-card]").first().waitFor({ state: "detached" });
+  await frame.locator("[data-match-row]").first().waitFor({ state: "detached" });
   const queries = await h(async () => {
     const held = window.heldListingSearch;
     const before = [...held.queries];
@@ -4914,10 +4929,9 @@ test("browser listings: re-adding files after confirming matches before account 
   await dropFiles(S01());
   const count = frame.getByText(/^\d+ securit(?:y|ies) still needs? you to pick a listing$/);
   await count.filter({ hasText: /^2 securities/ }).waitFor();
-  await card(ISIN.POW).locator("input:checked").waitFor();
-  const batch = button("Confirm all matched");
-  await batch.click();
-  await batch.waitFor({ state: "detached" });
+  await confirmAll().click();
+  await frame.locator(`[data-match-row][data-isin="${ISIN.POW}"][data-state="saved"]`).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal(await count.textContent(), "2 securities still need you to pick a listing");
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).symbol, "EXPOW");
   assert.equal((await h(() => window.harness.accounts())).length, 0);
@@ -4927,14 +4941,14 @@ test("browser listings: re-adding files after confirming matches before account 
   await industry.getByRole("button", { name: "Search", exact: true }).click();
   await industry.locator("input:checked").waitFor();
   assert.equal(await count.textContent(), "1 security still needs you to pick a listing");
-  assert.equal(await batch.count(), 0);
+  assert.equal(await confirmAll().count(), 0);
   await button("Clear all").click();
   await count.waitFor({ state: "detached" });
   await h(() => window.restoreFund());
   await dropFiles(S01());
   await button("Create account").waitFor();
-  for (const isin of [ISIN.IND, ISIN.ETF]) await card(isin).locator("input:checked").waitFor();
-  assert.equal(await batch.isEnabled(), true);
+  for (const isin of [ISIN.IND, ISIN.ETF]) await matchLine(isin).locator('xpath=self::*[@data-state="matched"]').waitFor();
+  assert.equal(await confirmAll().textContent(), "Confirm all 2");
   assert.equal(await count.count(), 0);
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
 });
@@ -4943,7 +4957,8 @@ test("browser listings: block-deal results fold and bulk confirmation saves the 
   await reset();
   await h(() => window.harness.addBlockDealResult("EXIND"));
   await dropFiles(S01());
-  const card = frame.locator("[data-listing-card]").filter({ hasText: ISIN.IND });
+  const card = matchLine(ISIN.IND);
+  await openLine(ISIN.IND);
   const block = card.getByRole("radio", { name: /EXIND-BL/ });
   const normal = card.getByRole("radio", { name: / · EXIND(?: |$)/ });
   await normal.waitFor({ timeout: 5_000 });
@@ -4951,25 +4966,27 @@ test("browser listings: block-deal results fold and bulk confirmation saves the 
   assert.equal(await block.isVisible(), false);
   await card.getByText("Show 1 other result", { exact: true }).click();
   assert.equal(await block.isDisabled(), true);
-  await button("Confirm all matched").click();
-  await card.waitFor({ state: "detached", timeout: 5_000 });
+  await card.getByRole("button", { name: /^Close / }).click();
+  await normal.waitFor({ state: "detached" });
+  await button("Confirm all 3").click();
+  await unconfirmed(ISIN.IND).waitFor({ state: "detached", timeout: 5_000 });
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.IND)).symbol, "EXIND");
 });
 
 test("browser listings: a failed batch can be retried after clearing and re-adding files", { skip }, async () => {
   await reset();
   await dropFiles(S01());
-  for (const isin of Object.values(ISIN)) await card(isin).locator("input:checked").waitFor();
+  await frame.getByRole("button", { name: "Confirm all 3", disabled: false }).waitFor();
   await h(() => window.harness.failNext("storageSet"));
-  const batch = button("Confirm all matched");
+  const batch = confirmAll();
   await batch.click();
   await frame.getByText(/A call to Wealthfolio failed.*storage/).first().waitFor();
   await button("Clear all").click();
   await dropFiles(S01());
-  for (const isin of Object.values(ISIN)) await card(isin).locator("input:checked").waitFor();
+  await frame.getByRole("button", { name: "Confirm all 3", disabled: false }).waitFor();
   await batch.click();
   for (const [isin, symbol] of [[ISIN.IND, "EXIND"], [ISIN.POW, "EXPOW"], [ISIN.ETF, "EXETF"]]) {
-    await card(isin).waitFor({ state: "detached" });
+    await frame.locator(`[data-match-row][data-isin="${isin}"][data-state="saved"]`).getByText(`NSE · ${symbol}`, { exact: true }).waitFor();
     assert.equal((await h((i) => window.harness.mapping(i), isin)).symbol, symbol);
   }
 });
@@ -4984,7 +5001,7 @@ test("browser listings: a mapping owned by another security explains individual 
   await dropFiles(S01());
   await card(ISIN.IND).getByRole("radio", { name: /^NSE · EXIND\b/ }).waitFor();
   assert.equal(await card(ISIN.IND).locator("input:checked").count(), 1);
-  assert.equal(await button("Confirm all matched").count(), 0);
+  assert.equal(await confirmAll().count(), 0);
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
   await frame.getByText(/The saved listing belongs to another security/).waitFor();
 });

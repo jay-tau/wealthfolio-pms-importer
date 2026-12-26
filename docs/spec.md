@@ -856,24 +856,35 @@ without uninstalling it to regain access.
   An exact ticker needs an eligible result before the explanation asks about names or multiple
   matches. If none of those results has the right kind, the explanation asks about the kind.
   Known damage to the table calls for reinstalling the add-on.
-- Confirm all matched captures visibly preselected ISIN and listing pairs at the click, excluding
+- The matched securities, those with a preselection and no existing mapping, are a list to check: a line each
+  with the printed name, the ISIN, the listing's exchange and ticker and the provider's name for it. Change opens a
+  line's results in place, to pick, search or confirm that listing by itself, and Close goes back to the match (found
+  again by the automatic search if the user searched for something else), keeping a refusal in view. A line joins Confirm all again once its results have
+  folded away. The securities still searched are lines too; after two seconds Pick opens one, so a typed search can take over from one that hangs.
+  Those that need a pick stay in the list until every first search has an answer, then move out together, each to a
+  card of its own above it; so results that land one by one don't push the page about. Until then, Pick opens their
+  results as Change does, and one that's open when they move stays in the list until it's closed. A line that leaves the list with the focus hands it to its card.
+  While a line is being confirmed it shows the listing it's confirmed as. It's ticked once a read shows storage has that
+  listing, and stays in its place, ticked, while storage does. Sent but not read back, it says so.
+- Confirm all, the button after the list's last line, says how many it confirms. It captures the listed ISIN and listing
+  pairs at the click, excluding open lines and
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
   pair, refusal, failed write read-back or failed page read, including reranking cards settled
   when that read landed. Each confirmed pair is reconciled before the next write. A failed batch
   reconciliation or read-back disables answers until reconciliation succeeds. “Refresh”
-  requests reconciliation, as can a later Settings write. Pending searches report failures on their own cards.
-  Near Confirm all matched, the page counts securities that still need a manual pick. The count
+  requests reconciliation, as can a later Settings write. Pending searches report failures on their own lines or cards.
+  Once the cards have moved out of the list, the page counts the securities that still need a manual pick. The count
   includes settled cards that have neither an eligible selection nor a Repair action. It follows the current
   drop's cards as results arrive or are ranked again. A typed search can preselect an eligible
   result, and picking one by hand also takes the card out of the count.
-  While the batch runs, one steady line and bar ("Confirming 12 of 31") take the cards' place, so the
-  page doesn't move with each reconciliation. It takes the focus of the button that started it. Stop ends
+  While the batch runs, each line is ticked off in its place and the line under the list counts them
+  ("Confirming 12 of 31"), so nothing on the page moves with each reconciliation. The button that started it is Stop,
+  and keeps the focus. Stop ends
   the batch after the listing being confirmed, which is still read back, then reconciled unless its
   targeted read-back timed out. While that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
-  the read-back keeps its own 30-second deadline. When the batch ends, a screen reader hears how many
-  listings it confirmed. Listing questions still open come back and take the focus the line had; with none, but an
-  answer unsettled, the note with "Refresh" takes it. When the batch answered every listing question, the line
-  stays until the check starts, the next answer, or the questions are read again.
+  the read-back keeps its own 30-second deadline. A screen reader hears how many listings it starts with, and when it
+  ends, how many it confirmed. With nothing left to confirm the button goes, and if it had the focus, the note with
+  "Refresh" takes it while an answer is unsettled, or else the questions.
 
 ## 6. Checks
 
@@ -1620,7 +1631,7 @@ delete the add-on activities in the account, finish Forget, and import again fro
      the name is non-blank and allows duplicates. The add-on remembers the account by ID, so the user
      can rename it later in Wealthfolio. Account labels and create notices keep spaces inside the name.
      [Wealthfolio 3.14.0 account editor schema](https://github.com/wealthfolio/wealthfolio/blob/v3.14.0/apps/frontend/src/lib/schemas.ts#L93-L103).
-   - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
+   - Listings: a line in the list of matches, or a card, per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
    - A note: "Import into this account from one device only." Step 7's wording adds that two
@@ -1672,7 +1683,7 @@ delete the add-on activities in the account, finish Forget, and import again fro
    its reply). If the choice still can't be saved and the returned ID is still offered, its row
    is marked “Just created”. The notice points to that mark. Choosing the row runs the same
    checks as any account choice. The note is
-   shown with the account question. Each listing card appears until its ISIN has a
+   shown with the account question. Each listing card, or line in the list of matches (§5), asks until its ISIN has a
    stored mapping whose listing's owner key names it (a missing one or another ISIN's, which the
    import refuses, reopens the card: confirming the same listing claims a missing one again; another
    listing is a mapping change, §5); a confirmation's refusal is the card's own, apart from its
@@ -1925,8 +1936,8 @@ Each is added only with a real export, a made-up fixture in the same layout, and
   account names and the name the user entered for a new account. Never a figure from the files (an amount, quantity, price or balance), a name, an
   ISIN, a client code or any other text from them, and never a file name: so nothing a screenshot
   of the page, or a test's failure dump, shows can carry them. The exceptions are a security's
-  listing, where the user must know which security it is: a listing card of the first-run questions
-  (§5) shows the security's printed name and ISIN, without which the user couldn't confirm its
+  listing, where the user must know which security it is: a listing card of the first-run questions,
+  or its line in their list of matches (§5), shows the security's printed name and ISIN, without which the user couldn't confirm its
   listing; and Settings' confirmed listings show each mapping's ISIN and its listing's symbol, and a
   listing change's card that ISIN and symbol (it has no printed name: no drop is needed). The table
   also shows the name from Wealthfolio's asset profile or listing search, and the profile's price
