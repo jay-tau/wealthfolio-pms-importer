@@ -2,7 +2,7 @@
 // result preselected, and a search the user can type when nothing suitable was found.
 
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@wealthfolio/ui";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { sameListing, type StoredListing, type ListingOption, type ListingSuggestions, type OptionIssue } from "../../host/index.ts";
 import { MANUAL_LISTING_REASON } from "./texts.ts";
 
@@ -31,7 +31,7 @@ export function pickedListingIndex(options: readonly ListingOption[], searchId: 
 }
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst,
+  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst, ranking, progress,
 }: {
   isin: string;
   /** The name the reports print. */
@@ -39,6 +39,8 @@ export function ListingCard({
   /** Undefined while the first search runs. */
   suggestions: ListingSuggestions | undefined;
   searching: boolean;
+  /** These results are being ranked again: they stay in view, but nothing can be picked or confirmed. */
+  ranking?: boolean;
   /** The search the results came from: results ranked again keep it (and the pick); a new search has another. */
   searchId: number;
   busy: boolean;
@@ -46,6 +48,8 @@ export function ListingCard({
   problem?: string;
   currentListing?: StoredListing;
   reviewFirst?: boolean;
+  /** Shown beside the button while this card's confirmation runs. */
+  progress?: ReactNode;
   pick?: ListingPick;
   onSearch: (text: string) => void;
   onPick: (pick: ListingPick | undefined) => void;
@@ -61,7 +65,7 @@ export function ListingCard({
   const picked = pickedListingIndex(options, searchId, pick, currentListing && !reviewFirst ? currentIndex : suggestions?.preselected);
   const chosen = searching || picked === undefined ? undefined : options[picked];
   const manualReason = !currentListing && !searching && !suggestions?.tableDamaged && suggestions?.preselected === undefined ? suggestions?.manualReason : undefined;
-  const canConfirm = !busy && chosen !== undefined && chosen.blocked.length === 0 && !isCurrent(chosen);
+  const canConfirm = !busy && !ranking && chosen !== undefined && chosen.blocked.length === 0 && !isCurrent(chosen);
   const indexed = options.map((option, index) => ({ option, index })).filter(({ option }) => !reviewFirst || !isCurrent(option));
   const isUsable = ({ option, index }: (typeof indexed)[number]) =>
     index === currentIndex || option.blocked.every((issue) => issue === "listing-taken" || issue === "asset-taken");
@@ -85,7 +89,7 @@ export function ListingCard({
     const status = i === currentIndex ? "Current" : note;
     return (
       <label key={i} className="flex items-start gap-2">
-        <input type="radio" name={group} data-mic={o.listing?.exchangeMic} data-symbol={o.listing?.symbol} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || (i !== currentIndex && o.blocked.length > 0)}
+        <input type="radio" name={group} data-mic={o.listing?.exchangeMic} data-symbol={o.listing?.symbol} aria-label={[heading, providerName, status].filter(Boolean).join(" ")} checked={picked === i} disabled={busy || ranking || (i !== currentIndex && o.blocked.length > 0)}
           onChange={() => onPick({ search: searchId, result: o.result })} />
         <span className="flex min-w-0 flex-col">
           <span className="font-medium" style={{ overflowWrap: "anywhere" }}>{heading}</span>
@@ -114,7 +118,7 @@ export function ListingCard({
             {reviewFirst && currentLabel && <p>{currentLabel}</p>}
             {!reviewFirst && currentLabel && currentIndex < 0 && (
               <label className="flex items-center gap-2">
-                <input type="radio" name={group} checked={picked === -1} disabled={busy} onChange={() => onPick(undefined)} />
+                <input type="radio" name={group} checked={picked === -1} disabled={busy || ranking} onChange={() => onPick(undefined)} />
                 <span>{currentLabel}</span>
               </label>
             )}
@@ -158,10 +162,11 @@ export function ListingCard({
         {!currentListing && !searching && (!chosen || chosen.blocked.length > 0) && <p>Select an eligible listing to enable Confirm. Search by NSE symbol or BSE scrip code if the listing is missing.</p>}
         {suggestions?.tableUnavailable && (suggestions.tableDamaged || manualReason !== "table-unavailable") && <p role="status">{suggestions.tableDamaged ? "The add-on’s exchange data is damaged. Reinstall the add-on. Manual NSE search still works." : "Exchange data could not load. Search again to retry, or check the listing manually."}</p>}
         {problem && <p role="alert" className="text-destructive text-sm">{problem}</p>}
-        <div>
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && onConfirm(chosen)}>
             {reviewFirst ? "Continue" : "Confirm this listing"}
           </Button>
+          {progress}
         </div>
       </CardContent>
     </Card>
