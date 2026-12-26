@@ -43,16 +43,14 @@ const PAIR = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(mi
 const LATE_MS = 2_000;
 
 function useLate(running: boolean, search: number) {
-  const [late, setLate] = useState(false);
+  /** The search that has: another one starts its own wait at once, not a render later. */
+  const [late, setLate] = useState<number>();
   useEffect(() => {
     if (!running) return;
-    const timer = setTimeout(() => setLate(true), LATE_MS);
-    return () => {
-      clearTimeout(timer);
-      setLate(false);
-    };
+    const timer = setTimeout(() => setLate(search), LATE_MS);
+    return () => clearTimeout(timer);
   }, [running, search]);
-  return late;
+  return running && late === search;
 }
 
 function Row({ row: { isin, name, state, option, search, problem, open, onOpen, onClose, onFolded, onLeave, children }, off }: { row: MatchRow; off: boolean }) {
@@ -87,7 +85,8 @@ function Row({ row: { isin, name, state, option, search, problem, open, onOpen, 
           {state === "saved" ? <CircleCheck aria-hidden="true" className="size-4 text-success" />
             : state === "saving" && <LoaderCircle aria-hidden="true" className={reducedMotion() ? "size-4" : "size-4 animate-spin"} />}
         </span>
-        <span className="min-w-0 gap-3" style={PAIR}>
+        {/* Marked, so the tests can check that nothing else on the page carries a name or an ISIN (spec §10). */}
+        <span data-match-names className="min-w-0 gap-3" style={PAIR}>
           <span className="flex min-w-0 flex-col">
             <span className="font-medium" style={anywhere}>{name}</span>
             <span className="font-mono text-xs text-muted-foreground" style={anywhere}>{isin}</span>

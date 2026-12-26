@@ -120,12 +120,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [cards, setCards] = useState<Record<string, CardState>>({});
   const [closing, setClosing] = useState<Closing | undefined>(undefined);
   const [batch, setBatch] = useState<Batch | undefined>(undefined);
-  /** The list's lines opened to change, each with the result set it had: until their results have folded away again. */
-  const [opened, setOpened] = useState<ReadonlyMap<string, { search: number; closing?: boolean }>>(new Map());
+  /**
+   * The list's lines opened to change, each with the result set it had, until their results have folded
+   * away again. One being confirmed keeps its results as they were (`sent`): they fold away once it's saved.
+   */
+  const [opened, setOpened] = useState<ReadonlyMap<string, { search: number; closing?: boolean; sent?: { card: CardState; option: ListingOption } }>>(new Map());
   /** The lines sent to be confirmed. `saved` once a read shows storage has that listing: only then are they ticked, and they stay. */
   const [sent, setSent] = useState<ReadonlyMap<string, Line & { saved: boolean }>>(new Map());
-  /** The ISIN being confirmed, whose results stay open until its answer is settled. */
-  const confirming = useRef<string>(undefined);
   /** Every first search has an answer: only then do the securities to pick move out of the list, all at once. */
   const [sorted, setSorted] = useState(false);
   const stopBatch = useRef(false);
@@ -313,14 +314,18 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       reconciledListings.current = fresh.listings;
       currentQuestions.current = fresh.listingQuestions;
       // A line is confirmed while storage has the listing it was sent with, however that landed. Asked again, or on another listing, it isn't one.
-      const isAsked = (isin: string) => fresh.listingQuestions.some((question) => question.isin === isin);
-      setSent((before) => new Map([...before].filter(([isin, { option }]) => {
+      const questionOf = (isin: string) => fresh.listingQuestions.find((question) => question.isin === isin);
+      const isSaved = (isin: string, { listing }: ListingOption) => {
         const now = fresh.listings?.[isin];
-        return now !== undefined && option.listing !== undefined && sameListing(now, option.listing) && !isAsked(isin);
-      }).map(([isin, line]) => [isin, { ...line, saved: true }])));
-      // A line whose question is gone, or has a card of its own now, isn't open: but the one just confirmed shows its results until they've folded.
-      const settling = confirming.current;
-      setOpened((before) => new Map([...before].filter(([isin]) => settling === isin || fresh.listingQuestions.some((question) => question.isin === isin && !question.mapping))));
+        return now !== undefined && listing !== undefined && sameListing(now, listing) && !questionOf(isin);
+      };
+      setSent((before) => new Map([...before].filter(([isin, { option }]) => isSaved(isin, option)).map(([isin, line]) => [isin, { ...line, saved: true }])));
+      // A line still asked stays open. One confirmed keeps its entry until its results have folded; any other, gone or with a card of its own now, isn't open.
+      setOpened((before) => new Map([...before].flatMap(([isin, { sent, ...line }]) => {
+        const question = questionOf(isin);
+        if (question) return question.mapping ? [] : [[isin, line] as const];
+        return sent && isSaved(isin, sent.option) ? [[isin, { sent, ...line }] as const] : [];
+      })));
       setState(fresh);
       const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
       setPendingCreateName(pendingName);
@@ -519,7 +524,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     const approved = option?.listing ?? mapping;
     if (approved) approvedListings.current.set(isin, approved);
     else approvedListings.current.delete(isin);
-    if (listed && option) setSent((before) => new Map(before).set(isin, { question, option, saved: false }));
+    // Sent once its mapping is about to be written: a failure before that wrote nothing.
+    const markSent = () => { if (listed && option) setSent((before) => new Map(before).set(isin, { question, option, saved: false })); };
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
     let lostReply = false;
@@ -533,7 +539,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       const result = !option && question.repairable && mapping
         ? await repairListing(deps.host, deps.locks, isin, mapping)
         : latestOption && latestOption.blocked.length === 0
-          ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping })
+          ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping, onMappingWrite: markSent })
           : { ok: false, reason: "changed" } as const;
       if (!result.ok) {
         refusal = CONFIRM_REFUSED[result.reason];
@@ -541,6 +547,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       }
       else {
         confirmed = result.listing;
+        markSent();
         closeCard(isin);
         setAnswered((answers) => new Set([...answers, isin]));
       }
@@ -587,8 +594,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
-    // Counted once storage shows it, as its tick is, even if the batch can't go on from here.
-    const stored = refreshed === "read-failed" ? undefined : reconciledListings.current?.[isin];
+    // Counted once storage shows it, as its tick is, even if the batch can't go on from here: but not one it was refused, which another tab saved.
+    const stored = refreshed === "read-failed" || !(confirmed || lostReply) ? undefined : reconciledListings.current?.[isin];
     if (batch && approved && stored && sameListing(stored, approved) && !currentQuestions.current.some((question) => question.isin === isin)) {
       const done = batchDone.current = (batchDone.current ?? 0) + 1;
       setBatch((b) => b && { ...b, done });
@@ -634,7 +641,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const without = <K, V>(map: ReadonlyMap<K, V>, key: K) => new Map([...map].filter(([k]) => k !== key));
   const openLine = (isin: string) => {
     setOpened((before) => new Map(before).set(isin, { search: cards[isin]?.search ?? 0 }));
-    setManualCards((before) => new Set([...before, isin]));
   };
   /**
    * Back to what the automatic search found: searched again if the user searched for something else. Why
@@ -679,19 +685,16 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   };
   /** A security's results: a card of its own, or (`bare`) under its line in the list. */
   const listingCard = (q: ListingQuestion, bare: boolean) => {
-    const answeredCard = q.isin === closing?.question.isin && !isAsked(q.isin) ? closing.card : undefined;
+    const answeredCard = isAsked(q.isin) ? undefined : bare ? opened.get(q.isin)?.sent?.card : q.isin === closing?.question.isin ? closing.card : undefined;
     const card = answeredCard ?? cards[q.isin] ?? { searching: true, search: 0 };
     const saving = closing?.saving === true && closing.question.isin === q.isin;
     const problem = [card.refusal, card.searchProblem].filter(Boolean).join(" ");
     /** This card's own confirmation (`option`), or its repair. */
     const answer = (option?: ListingOption) => void act(async () => {
-      confirming.current = q.isin;
-      setClosing({ question: q, card: { ...card, refusal: undefined, searchProblem: undefined }, saving: true, ...(bare ? { line: option } : {}) });
-      try {
-        await confirm(q, option, false, bare);
-      } finally {
-        confirming.current = undefined;
-      }
+      const shown = { ...card, refusal: undefined, searchProblem: undefined };
+      setClosing({ question: q, card: shown, saving: true, ...(bare ? { line: option } : {}) });
+      if (bare && option) setOpened((before) => { const line = before.get(q.isin); return line ? new Map(before).set(q.isin, { ...line, sent: { card: shown, option } }) : before; });
+      await confirm(q, option, false, bare);
     }, false);
     return (
       <>

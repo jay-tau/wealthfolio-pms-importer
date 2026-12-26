@@ -221,7 +221,7 @@ const screen = () => h(() => ({
 /** On-screen text outside the listing details allowed by spec §10. */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
-  for (const item of copy.querySelectorAll("[data-listing-card], [data-match-row], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
+  for (const item of copy.querySelectorAll("[data-listing-card], [data-match-names], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
   // innerText needs layout: the copy is measured once attached and hidden.
   copy.style.display = "none";
   document.documentElement.appendChild(copy);

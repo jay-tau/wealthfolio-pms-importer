@@ -2978,8 +2978,9 @@ test("mounted: Close keeps a refusal through the search it starts again, and a s
   await open.getByRole("textbox").fill("EXOTHER");
   await open.getByRole("button", { name: "Search", exact: true }).click();
   await p.waitForTimeout(2_200);
-  await open.getByRole("button", { name: /^Close / }).click();
+  await open.getByRole("button", { name: /^Close / }).press("Enter");
   await open.locator("[data-listing-card]").waitFor({ state: "detached" });
+  assert.equal(await open.evaluate((l) => l.contains(document.activeElement)), true, "the line keeps the focus while its button is out of sight");
   assert.equal(await pick.count(), 0);
   await pick.waitFor();
   await quiet();
@@ -3029,6 +3030,63 @@ test("mounted: a confirmed line folds what it showed, not an empty box", { skip 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: a line confirmed while another folds leaves that one's results as they were", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await fourMatched(p, 0);
+  // Folds last until the test ends them.
+  await p.evaluate(() => {
+    window.folds = [];
+    Element.prototype.animate = function () { const motion = { cancel() {}, onfinish: null }; window.folds.push(motion); return motion; };
+  });
+  for (const [, isin] of [IND, POW]) await line(p, isin).getByRole("button", { name: /^Change / }).click();
+  const results = (isin) => line(p, isin).locator("[data-folding]");
+  await line(p, IND[1]).getByRole("button", { name: "Confirm this listing" }).click();
+  await ticked(p, IND[1]).waitFor();
+  assert.match(await results(IND[1]).textContent(), /NSE · EXIND/);
+  await line(p, POW[1]).getByRole("button", { name: "Confirm this listing" }).and(p.locator("button:enabled")).click();
+  await ticked(p, POW[1]).waitFor();
+  assert.match(await results(IND[1]).textContent(), /NSE · EXIND/, "neither emptied nor searching");
+  assert.match(await results(POW[1]).textContent(), /NSE · EXPOW/);
+  await p.evaluate(() => window.folds.forEach((motion) => motion.onfinish?.()));
+  await p.waitForFunction(() => !document.querySelector("[data-match-row] [data-listing-card]"));
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a listing another tab saved first is refused, and not counted as confirmed here", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Confirm this match", disabled: false }).waitFor();
+  await p.evaluate((isin) => {
+    const { storage } = window.harness.host;
+    storage.set("isins", JSON.stringify([isin]));
+    storage.set("listing:584e5345:4558494e44", isin);
+    storage.set("isin:" + isin, JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+  }, IND[1]);
+  await p.getByRole("button", { name: "Confirm this match" }).click();
+  await p.waitForFunction(() => document.querySelector("[role=status].sr-only")?.textContent.startsWith("Confirmed"));
+  assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings");
+  assert.equal(await p.locator('[data-match-row][data-state="saved"]').count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a confirmation that failed before it wrote anything isn't called sent", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  await p.getByRole("button", { name: "Confirm this match", disabled: false }).waitFor();
+  await p.evaluate(() => { window.harness.host.hooks.push(({ name, phase }) => { if (phase === "before" && (name === "storageGet" || name === "listAccounts")) throw new Error("unreachable"); }); });
+  await p.getByRole("button", { name: "Confirm this match" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  assert.deepEqual(await states(p), ["matched"]);
+  assert.equal(await p.getByText("Sent, but not read back yet").count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors.filter((e) => !/unreachable/.test(e)), []);
+});
+
 test("mounted: a line closing as a read gives it a repair card is a plain match again once that's gone", { skip }, async () => {
   const { p, errors, quiet } = await page({ lines: "closed" });
   await fourMatched(p, 0);
@@ -3042,8 +3100,22 @@ test("mounted: a line closing as a read gives it a repair card is a plain match 
   }, IND[1]);
   await p.getByRole("button", { name: "Repair EXIND on NSE" }).waitFor();
   assert.equal(await timesAsked(p, IND[1]), 1);
-  await p.evaluate((isin) => { window.harness.host.storage.delete("isin:" + isin); void window.harness.reloadFirstRun(); }, IND[1]);
+  const gone = () => p.evaluate((isin) => { window.harness.host.storage.delete("isin:" + isin); void window.harness.reloadFirstRun(); }, IND[1]);
+  await gone();
   await p.getByRole("button", { name: "Confirm all 4", disabled: false }).waitFor();
+  // Only opened, or being confirmed, as the read does: the same.
+  for (const confirm of [false, true]) {
+    await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
+    await p.evaluate(([isin, confirm]) => {
+      window.harness.host.storage.set("isin:" + isin, JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+      if (confirm) [...document.querySelectorAll("[data-match-row] button")].find((b) => b.textContent === "Confirm this listing").click();
+      else void window.harness.reloadFirstRun();
+    }, [IND[1], confirm]);
+    await p.getByRole("button", { name: "Repair EXIND on NSE" }).waitFor();
+    await gone();
+    await p.getByRole("button", { name: "Confirm all 4", disabled: false }).waitFor();
+    assert.equal(await line(p, IND[1]).locator("[data-listing-card]").count(), 0, "it isn't open");
+  }
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);
