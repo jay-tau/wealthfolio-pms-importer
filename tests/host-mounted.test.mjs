@@ -2773,8 +2773,9 @@ test("mounted: a read that ends just before its Cancel is due never shows it on 
     // The read's Cancel is due 500 ms after it starts; the card folds from about 430 ms to 630 ms.
     host.listAccounts = async () => { await new Promise((resolve) => setTimeout(resolve, 420)); return read(); };
     window.cancels = 0;
-    new MutationObserver(() => { if ([...document.querySelectorAll("button")].some((button) => button.textContent === "Cancel")) window.cancels++; })
-      .observe(document.body, { subtree: true, childList: true });
+    // Only while it folds: on a slow machine the read itself can outlast 500 ms, and then its Cancel is right.
+    new MutationObserver(() => { if ([...document.querySelectorAll("[data-folding] button")].some((button) => button.textContent === "Cancel")) window.cancels++; })
+      .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-folding"] });
   });
   await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
   const card = p.locator('[data-listing-card][data-isin="INE000X01014"]');
