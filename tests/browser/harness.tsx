@@ -318,6 +318,9 @@ const harness = {
     }
     reload();
   },
+  forgetListingName(isin: string) {
+    host.storage.delete(listingNameKey(isin));
+  },
   removeSettingsListing(isin: string) {
     const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
     host.storage.set(INDEX_KEY, JSON.stringify(index.filter((item) => item !== isin)));

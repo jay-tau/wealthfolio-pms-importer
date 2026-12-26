@@ -4748,6 +4748,33 @@ for (const typed of [false, true]) {
   });
 }
 
+test("browser listings: Refresh keeps each name and price symbol in view until the new ones are read", { skip }, async () => {
+  await reset();
+  const locked = ISIN.ETF;
+  await h((rows) => window.harness.seedSettingsListings(rows), [
+    { isin: ISIN.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
+    { isin: locked, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", locked: true },
+  ]);
+  const cell = (isin) => frame.locator(`[data-mapping="${isin}"] td`).first();
+  await cell(ISIN.IND).getByText("Example Zinc").waitFor();
+  await cell(locked).getByText("Example Fund").waitFor();
+  const before = [await cell(ISIN.IND).innerText(), await cell(locked).innerText()];
+  // The new names wait: one's own saved name, the other's in the activities read before it.
+  await h((isin) => window.harness.holdCalls("storageGet", `listing-name:${isin}`, "names"), ISIN.IND);
+  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+  assert.deepEqual([await cell(ISIN.IND).innerText(), await cell(locked).innerText()], before);
+  await h(() => window.harness.releaseCalls("profiles"));
+  await frame.waitForFunction(() => window.harness.heldCalls("names") > 0);
+  assert.deepEqual([await cell(ISIN.IND).innerText(), await cell(locked).innerText()], before);
+  // What's read replaces it: a name since removed goes.
+  await h((isin) => window.harness.forgetListingName(isin), ISIN.IND);
+  await h(() => window.harness.releaseCalls("names"));
+  await cell(ISIN.IND).getByText("Example Zinc").waitFor({ state: "detached" });
+  assert.equal(await cell(locked).innerText(), before[1]);
+});
+
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();
   await h(() => {
