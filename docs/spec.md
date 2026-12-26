@@ -189,12 +189,18 @@ date d in [from, to]:
 
 If non-zero, it's one activity on d: FEE for a negative value, CREDIT with subtype `REFUND` and
 `isExternal: false` for a positive one (internal, not an external flow; confirmed by the spike),
-description (Wealthfolio's activity list title) `Cash rounding`. Its comment (Wealthfolio's notes)
+description (Wealthfolio's activity list title) `Cash rounding`. A sale's cash usually reaches the ledger
+the next working day, so a rounding can fall on a date with no other activity. Its title then names the
+earlier trades the ledger books that day, by trade date: `Cash rounding · sales of 19/11/2026`
+(`sale`, `buy`, `buys`, or `trades` for both kinds; several dates read `17/11/2026 and 18/11/2026`), and
+the check screen's line for that day says `1 rounding for the sales of 19/11/2026`. It stays on the ledger
+date because the trade date may already be imported when the ledger's Balance arrives. Its comment (Wealthfolio's notes)
 is the exact signed amount and the reason: `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`
 for a CREDIT, or `−₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026` for a FEE.
 The sign is `+` or U+2212 `−`, the amount is the `Decimal`'s own string without rounding or padding,
 and the date is `DD/MM/YYYY`, as on the check screen. Amounts are sent as positive magnitudes.
-Roundings imported before this change keep the title `Rounding`. Imported on 3.14.0, they have no
+A stored title is never compared or changed, so roundings imported by 0.4 keep the plain title, and
+those imported by 0.3 or earlier keep the title `Rounding`. Imported on 3.14.0, they have no
 description, and the list shows their comment. Imported on 3.13 and upgraded, 3.14.0's migration
 copied their comment into the description (`crates/storage-sqlite/migrations/2026-11-29-000001_activity_description`,
 for CSV-sourced rows, which include add-on imports). Either way 3.14.0's import sets a description only
@@ -406,7 +412,7 @@ check screen says "Matches the statement up to <to>".
 | `isExternal` | — | — | — | false on CREDIT only |
 | `currency` | INR | INR | INR | INR |
 | `date` | §3.7 | §3.7 | §3.7 | §3.7 |
-| `description` | — | — | — | "Cash rounding" |
+| `description` | — | — | — | "Cash rounding", or with its trades (§3.4) |
 | `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | `+₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (CREDIT), `−₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (FEE); §3.4 |
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |

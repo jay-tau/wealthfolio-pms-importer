@@ -22,6 +22,7 @@ const commitPinned = (a: Parameters<typeof commit>[0], record: AccountRecord, ro
 import { Decimal, type LedgerRow, type Statement, type Trade, readDrop } from "../src/wealthspectrum/index.ts";
 import { type Fake, analyse as analyseFake, emptyFake, getKey, importInto, setKey, storedFromPlan, view } from "./support/stored-fake.ts";
 import { refoot } from "./support/refoot.ts";
+import { type CsvRow, csvDrop } from "./support/csv-drop.ts";
 
 const read = (p: string) => readFileSync("tests/fixtures/" + p, "utf8");
 const files = (dir: string, names: string[]) => readDrop(names.map((n) => read(`${dir}/${n}.csv`))).statement!;
@@ -223,6 +224,47 @@ test("rounding labels keep exact amounts, the date's ID and time, and never ente
     const old = { ...r, row: { ...r.row, description: undefined, comment: "Rounding" } };
     assert.deepEqual(economicOfPlanned(r), economicOfPlanned(old));
     assert.equal(planHash([r]), planHash([old]));
+    const alone = roundingActivity("2026-11-16", D(value), 3, TZ, source, "sales of 13/11/2026")!;
+    assert.deepEqual([alone.row.description, alone.row.comment, planHash([alone])], ["Cash rounding · sales of 13/11/2026", comment, planHash([r])]);
+  }
+});
+
+test("a rounding alone on its date says which earlier trades it's for; any other keeps the plain title", () => {
+  const buy = (date: string, settle: string, price: string) => ({ date, settle, price });
+  /** Each rounding's date and title, for these trades with their ledger rows. */
+  const titles = (trades: { side?: "Buy" | "Sell"; date: string; settle: string; price: string }[]) => {
+    let balance = D("1000");
+    const rows: CsvRow[] = [{ kind: "dep", date: "2026-11-16", amount: "1000", balance: "1000" }];
+    for (const t of trades) {
+      const amount = D(t.price).round(2);
+      balance = t.side === "Sell" ? balance.add(amount) : balance.sub(amount);
+      rows.push({ kind: t.side === "Sell" ? "sell" : "buy", date: t.date, set: t.settle, amount: amount.toString(), balance: balance.toString() });
+    }
+    // (The parser wants a Capital Gain/Loss report with a sale; nothing here reads it.)
+    const gains = [{ saleDate: "2026-11-18", qty: "1", saleAmount: "11", ref: "SL1", purchaseDate: "2026-11-17", purchaseAmount: "10", gain: "1" }];
+    const st = csvDrop({ from: "2026-11-16", to: "2026-11-19", trades, rows, ...(trades.some((t) => t.side === "Sell") ? { gains } : {}) });
+    const stored: StoredState = { activities: [], intervals: {} };
+    const built = build(st, LISTINGS, TZ);
+    const r = computeRounding(st, built, stored, pairSettlements(st, built, stored));
+    assert.ok(r.computed);
+    return r.activities.map((a) => [a.localDate, a.row.description, a.settles]);
+  };
+  const plain = (date: string) => [date, "Cash rounding", undefined];
+  const on19 = (text: string) => ["2026-11-19", `Cash rounding · ${text}`, text];
+  assert.deepEqual(titles([buy("2026-11-18", "2026-11-19", "10.001")]), [on19("buy of 18/11/2026")]);
+  assert.deepEqual(titles([buy("2026-11-18", "2026-11-19", "10.001"), buy("2026-11-18", "2026-11-19", "10.002")]), [on19("buys of 18/11/2026")]);
+  assert.deepEqual(titles([buy("2026-11-17", "2026-11-19", "10.001"), buy("2026-11-18", "2026-11-19", "10.002")]), [on19("buys of 17/11/2026 and 18/11/2026")]);
+  assert.deepEqual(titles([buy("2026-11-16", "2026-11-19", "10.001"), buy("2026-11-17", "2026-11-19", "10.001"), buy("2026-11-18", "2026-11-19", "10.002")]),
+    [on19("buys of 16/11/2026, 17/11/2026 and 18/11/2026")]);
+  assert.deepEqual(titles([buy("2026-11-17", "2026-11-17", "10.001"), { side: "Sell", ...buy("2026-11-18", "2026-11-19", "11.001") }]), [plain("2026-11-17"), on19("sale of 18/11/2026")]);
+  assert.deepEqual(titles([buy("2026-11-17", "2026-11-17", "10.001"), { side: "Sell", ...buy("2026-11-18", "2026-11-19", "11.001") }, buy("2026-11-18", "2026-11-19", "10.002")]),
+    [plain("2026-11-17"), on19("trades of 18/11/2026")]);
+  // Something else on the 19th: the rounding belongs to a day the list already explains.
+  assert.deepEqual(titles([buy("2026-11-18", "2026-11-19", "10.001"), buy("2026-11-19", "2026-11-19", "10.001")]), [plain("2026-11-19")]);
+  // The sales of s01 settle on the 20th: a drop that also has them (s02) and one that starts after them (s03) name them alike.
+  for (const drop of [S02(), S03()]) {
+    const r = analyse(afterS01(), drop, LISTINGS, TZ).analysis.plan.find((p) => p.localDate === "2026-11-20")!;
+    assert.deepEqual([r.role, r.row.description], ["rounding", "Cash rounding · sales of 19/11/2026"]);
   }
 });
 

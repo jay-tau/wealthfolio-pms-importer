@@ -109,6 +109,8 @@ test("an importable drop: the verdict names the period's end, the summary counts
   assert.deepEqual(summary(redrop)!.lockingListings, []);
   const next = await evaluateDrop(w.deps, accountId, statementOf(filesOf("s03-next-day", "s03")));
   assert.equal(summary(next)!.settlements, 2);
+  // 20/11 has no trade of its own: its rounding says whose cash it's for.
+  assert.deepEqual(summary(next)!.days[0], { day: "20/11/2026", count: 1, kinds: "1 rounding for the sales of 19/11/2026" });
 });
 
 test("refusals: the gap names the days to download, an open batch its period, each failing check says what to do", async () => {

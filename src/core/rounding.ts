@@ -47,11 +47,28 @@ export type RoundingResult =
     settledAtTo: Decimal;
   };
 
+/** A trade whose cash reaches the ledger after its trade date. */
+interface LateTrade { side: "BUY" | "SELL"; date: LocalDate }
+
+/**
+ * What a rounding alone on its date is for (spec §3.4): the earlier trades whose cash the ledger
+ * books that day, by trade date ("sales of 19/11/2026").
+ */
+function settledTrades(trades: readonly LateTrade[]): string | undefined {
+  if (trades.length === 0) return undefined;
+  const sides = new Set(trades.map((t) => t.side));
+  const kind = sides.size > 1 ? "trade" : sides.has("SELL") ? "sale" : "buy";
+  const dates = [...new Set(trades.map((t) => t.date))].sort().map(day);
+  const listed = dates.length === 1 ? dates[0] : `${dates.slice(0, -1).join(", ")} and ${dates[dates.length - 1]}`;
+  return `${kind}${trades.length === 1 ? "" : "s"} of ${listed}`;
+}
+
 /**
  * The rounding activity of a date (spec §3.4, §4.1), as the day's last activity, or undefined when
- * its time doesn't exist in the pinned timezone or the date is out of range.
+ * its time doesn't exist in the pinned timezone or the date is out of range. `settles` is what it's
+ * for, when nothing else is on its date.
  */
-export function roundingActivity(date: LocalDate, rounding: Decimal, order: number, timezone: string, source: Source): BuiltActivity | undefined {
+export function roundingActivity(date: LocalDate, rounding: Decimal, order: number, timezone: string, source: Source, settles?: string): BuiltActivity | undefined {
   const time = timeOf(date, order, timezone);
   if (!time) return undefined;
   const tuple: RoundingTuple = ["rounding", date];
@@ -62,11 +79,11 @@ export function roundingActivity(date: LocalDate, rounding: Decimal, order: numb
     ...(credit ? { subtype: "REFUND" as const } : {}),
     symbol: "", amount, fee: "0", tax: "0",
     ...(credit ? { isExternal: false as const } : {}),
-    currency: "INR", date: time.date, description: "Cash rounding",
+    currency: "INR", date: time.date, description: settles === undefined ? "Cash rounding" : `Cash rounding · ${settles}`,
     comment: `${credit ? "+" : "−"}₹${amount} · brings cash to the PMS Bank Book balance for ${day(date)}`,
     sourceRecordId: recordId(tuple), isDraft: false, isValid: true,
   };
-  return { role: "rounding", localDate: date, order, instant: time.instant, tuple, cash: rounding, cashDate: date, source, row };
+  return { role: "rounding", localDate: date, order, instant: time.instant, tuple, cash: rounding, cashDate: date, source, row, ...(settles === undefined ? {} : { settles }) };
 }
 
 export function computeRounding(statement: Statement, built: BuildResult, stored: StoredState, pairing: Pairing): RoundingResult {
@@ -86,6 +103,14 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
   // settles.
   const events = new Map<LocalDate, Decimal>();
   const add = (d: LocalDate, c: Decimal) => events.set(d, (events.get(d) ?? Decimal.ZERO).add(c));
+  /** The trades settling on a date after their own, by that date. */
+  const late = new Map<LocalDate, LateTrade[]>();
+  const settles = (d: LocalDate, side: string, date: LocalDate) => {
+    if (d <= date || (side !== "BUY" && side !== "SELL")) return;
+    const trades = late.get(d);
+    if (trades) trades.push({ side, date });
+    else late.set(d, [{ side, date }]);
+  };
   let settled = Decimal.ZERO;
   for (const a of stored.activities) {
     if (!isPosted(a) || a.localDate >= from) continue;
@@ -100,11 +125,15 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
     // skipping it would give the same sums too (round 10, Codex 14: an equivalent mutant).
     add(a.localDate, cash.neg());
     add(m.settlementDate, cash);
+    settles(m.settlementDate, a.activityType, a.localDate);
   }
   // The builder and parser give every activity cashDate ≥ localDate (a trade's settlement date is
   // never before its trade date; other rows have cashDate = localDate), so the max is cashDate today;
   // it's kept as a guard, and a mutant that takes cashDate alone is equivalent under that invariant.
-  for (const a of built.activities) add(a.cashDate > a.localDate ? a.cashDate : a.localDate, a.cash);
+  for (const a of built.activities) {
+    add(a.cashDate > a.localDate ? a.cashDate : a.localDate, a.cash);
+    settles(a.cashDate, a.row.activityType, a.localDate);
+  }
   const eventDates = [...events.keys()].sort();
   let e = 0;
 
@@ -116,7 +145,8 @@ export function computeRounding(statement: Statement, built: BuildResult, stored
     const rounding = balance.sub(settled);
     days.push({ date: d, balance, settled, rounding });
     if (!rounding.isZero()) {
-      const a = roundingActivity(d, rounding, (built.dayCounts[d] ?? 0) + 1, built.timezone, source);
+      const others = built.dayCounts[d] ?? 0;
+      const a = roundingActivity(d, rounding, others + 1, built.timezone, source, others === 0 ? settledTrades(late.get(d) ?? []) : undefined);
       if (!a) {
         // The builder's own problem for a time it can't give, at the Bank Book row; positions only.
         const at = { file: source.file, report: "bankBook" as const, record: source.record, line: source.line };
