@@ -1616,7 +1616,7 @@ is read again whenever Settings reads its lists again or another drop is shown, 
 
 **Clear everything** takes the page's write turn and reads all of that again: no add-on activity left, and the archived accounts and the listings the
 ones shown. Every account with a record must also be one Forget wouldn't refuse at once: active, not
-archived, and, asked right before its activities are read, with no import that may still land. The accounts are read once more at the end and must be the same.
+archived, and, asked right before its activities are read, with no import that may still land. The accounts and their records are read once more at the end and must be the same.
 Only then does it forget the first. On the listings' queue it then deletes each `isin:` mapping it showed, one
 at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means
 another tab began an import), their activities, none the add-on's, the accounts again, then the index, still naming the ISIN, and the mapping re-read, still

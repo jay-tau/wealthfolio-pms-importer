@@ -178,7 +178,7 @@ test("Start over: an account hidden, or with activities again, once everything h
 });
 
 test("Start over: accounts that change while they're read stop it before any history goes", async () => {
-  for (const change of ["deleted", "archived", "landing"] as const) {
+  for (const change of ["deleted", "archived", "landing", "begun"] as const) {
     const f = await imported();
     f.deleteImports(f.id);
     const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
@@ -187,17 +187,20 @@ test("Start over: accounts that change while they're read stop it before any his
     if (change === "deleted") f.host.storage.set(accountKey(other.id), f.host.storage.get(accountKey(f.id))!);
     const review = (await reviewStartOver(f.deps))!;
     let done = false;
+    let readAfter = 0;
     f.host.hooks.push((e) => {
+      if (done && e.name === "listActivities" && e.args[0] === other.id) readAfter++;
       if (done || e.name !== "listActivities" || e.args[0] !== (change === "landing" ? f.id : other.id) || e.phase !== "after") return;
       done = true;
       if (change === "deleted") f.host.accounts = f.host.accounts.filter(({ id }) => id !== other.id);
       else if (change === "archived") other.isArchived = true;
-      // Another tab's import goes out into the account read next, and may still land.
+      // Another tab's import goes out, and may still land: into the account read next, or into one read already.
       else f.host.storage.set(accountKey(other.id), serializeRecord(record));
     });
     const outcome = await startOver(f.deps, review);
     assert.equal(outcome.kind === "stopped" ? outcome.reason : outcome.kind === "account" ? outcome.outcome.kind : outcome.kind,
-      { deleted: "changed", archived: "archived", landing: "import-pending" }[change]);
+      { deleted: "changed", archived: "archived", landing: "import-pending", begun: "import-pending" }[change]);
+    if (change === "landing") assert.equal(readAfter, 0, "its activities say nothing while more may land");
     assert.equal(f.host.storage.has(accountKey(f.id)), true, change);
   }
 });

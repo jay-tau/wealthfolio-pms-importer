@@ -64,7 +64,7 @@ type Stopped = { kind: "stopped"; reason: StartOverStop } | { kind: "account"; n
 /**
  * What's left, read-only. For the clearing (`final`), also why it can't go on: each saved account must be one Forget
  * wouldn't refuse at once. That's asked right before its activities are read, so an import that may still land has
- * had its time, and what it landed is seen; and the accounts are read once more at the end, unchanged.
+ * had its time, and what it landed is seen; and the accounts and their records are read once more at the end, unchanged.
  */
 async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<StartOverReview | Stopped> {
   const { host } = deps;
@@ -75,10 +75,12 @@ async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): P
   const accounts = [];
   const scanned = new Set<string>();
   const saved = new Set<string>();
+  const records = new Map<string, string>();
   for (const account of list.accounts) {
     signal?.throwIfAborted();
     const record = await readRecord(host, account.id, deps);
     signal?.throwIfAborted();
+    records.set(account.id, JSON.stringify(record));
     if (record.kind !== "none") {
       saved.add(account.id);
       const outcome = !final ? undefined : isHidden(account) ? HIDDEN : mayStillLand(deps, account.id, record);
@@ -99,7 +101,15 @@ async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): P
   const hidden = after.accounts.find((account) => saved.has(account.id) && isHidden(account));
   if (hidden) return { kind: "account", name: hidden.name, outcome: HIDDEN };
   if (!same(archivedOf(after), review.archived)) return { kind: "stopped", reason: "archived" };
-  return accountsChanged(list.accounts, scanned, after) ? { kind: "stopped", reason: "changed" } : review;
+  if (accountsChanged(list.accounts, scanned, after)) return { kind: "stopped", reason: "changed" };
+  // An import another tab began into an account already read: its rows may be on their way.
+  for (const { id, name } of after.accounts) {
+    const record = await readRecord(host, id, deps);
+    const outcome = record.kind === "none" ? undefined : mayStillLand(deps, id, record);
+    if (outcome) return { kind: "account", name, outcome };
+    if (JSON.stringify(record) !== records.get(id)) return { kind: "stopped", reason: "changed" };
+  }
+  return review;
 }
 
 const HIDDEN = { kind: "account-hidden" } as const;
