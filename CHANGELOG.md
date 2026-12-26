@@ -33,6 +33,43 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.2] - 2026-12-26
+
+Fixes from testing 0.4.1: a page that jumped while listings were confirmed, two timers counting in
+opposite directions, and a rounding with nothing to say why it was there.
+
+### Highlights
+
+- **Confirming listings no longer makes the page jump.** **Confirm all matched** shows one steady
+  count, with **Stop** beside it. A listing confirmed on its own closes smoothly, and the other
+  cards stay in place. Names in the Confirmed listings table no longer blink when it reloads. (#38)
+- **Roundings say what they're for.** The PMS books a sale's cash the next working day, so a rounding
+  could be the only entry on a day. Its title now names the trades, like
+  **Cash rounding · sales of 05/03/2026**. Roundings already imported keep their title. (#37)
+- **One action per listing.** In the Confirmed listings table, a listing you can change has only its
+  pencil. The others keep **⋯**, for **Fix listing…**. (#39)
+- **One import timer.** It counts up, and the page says that the wait for Wealthfolio's holdings
+  lasts up to 2 minutes. (#39)
+- **A clearer check screen.** The note about new listings now comes before the list, not after it. (#39)
+
+### Upgrading
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- Say which trades a rounding is for when nothing else is on its day (#37)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- Confirm listings behind one steady progress line, and fold a confirmed card away (#38)
+- One action per listing, one import timer, and a clearer note about new listings (#39)
+<!-- end generated: fixes -->
+
 ## [0.4.1] - 2026-12-25
 
 Fixes from testing 0.4.0: a valid Open Lots file that was refused, Settings columns pushed out of

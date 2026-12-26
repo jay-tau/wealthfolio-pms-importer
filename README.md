@@ -4,7 +4,7 @@ Import the reports a portfolio management service (PMS) gives its clients into
 [Wealthfolio](https://wealthfolio.app), so that Wealthfolio shows the same cash, share counts, lot
 costs and realised gains as the PMS's own statements.
 
-**Early release (0.4.1).** The add-on reads the reports, checks them and imports them; its limits
+**Early release (0.4.2).** The add-on reads the reports, checks them and imports them; its limits
 are listed below. The design is in [docs/spec.md](docs/spec.md) and the build order in
 [docs/plan.md](docs/plan.md).
 
@@ -22,7 +22,7 @@ its exact amount and reason in its notes, for example
 Wealthfolio labels every cash entry **Cash**. The activity list shows amounts to 2 decimals, so a
 rounding of less than half a paisa reads ₹0.00 there. The PMS usually books a sale's cash the next
 working day, so a rounding can be the only entry on a day. Its title then says what it's for:
-**Cash rounding · sales of 19/11/2026**. Roundings already imported keep the title they have.
+**Cash rounding · sales of 05/03/2026**. Roundings already imported keep the title they have.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.
