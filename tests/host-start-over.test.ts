@@ -177,6 +177,31 @@ test("Start over: an account hidden, or with activities again, once everything h
   }
 });
 
+test("Start over: accounts that change while they're read stop it before any history goes", async () => {
+  for (const change of ["deleted", "archived", "landing"] as const) {
+    const f = await imported();
+    f.deleteImports(f.id);
+    const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
+    const batch = { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64), submittedAt: f.deps.clock.now(), submissionId: "example-1" };
+    const record = { fingerprint: "e".repeat(64), timezone: TZ, generation: "other", to: null, digest: digestOf([], null), intervalDates: [], batch };
+    if (change === "deleted") f.host.storage.set(accountKey(other.id), f.host.storage.get(accountKey(f.id))!);
+    const review = (await reviewStartOver(f.deps))!;
+    let done = false;
+    f.host.hooks.push((e) => {
+      if (done || e.name !== "listActivities" || e.args[0] !== (change === "landing" ? f.id : other.id) || e.phase !== "after") return;
+      done = true;
+      if (change === "deleted") f.host.accounts = f.host.accounts.filter(({ id }) => id !== other.id);
+      else if (change === "archived") other.isArchived = true;
+      // Another tab's import goes out into the account read next, and may still land.
+      else f.host.storage.set(accountKey(other.id), serializeRecord(record));
+    });
+    const outcome = await startOver(f.deps, review);
+    assert.equal(outcome.kind === "stopped" ? outcome.reason : outcome.kind === "account" ? outcome.outcome.kind : outcome.kind,
+      { deleted: "changed", archived: "archived", landing: "import-pending" }[change]);
+    assert.equal(f.host.storage.has(accountKey(f.id)), true, change);
+  }
+});
+
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {
   const f = await imported();
   f.deleteImports(f.id);

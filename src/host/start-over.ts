@@ -59,41 +59,68 @@ async function readSaved(host: HostPort, signal?: AbortSignal): Promise<StartOve
   return listings;
 }
 
+type Stopped = { kind: "stopped"; reason: StartOverStop } | { kind: "account"; name: string; outcome: ForgetOutcome };
+
 /**
- * Read-only. Undefined when what's left can't be shown: Wealthfolio listed an account the add-on can't
- * read, even one whose ID it could never import into (an activity can have been moved there).
+ * What's left, read-only. For the clearing (`final`), also why it can't go on: each saved account must be one Forget
+ * wouldn't refuse at once. That's asked right before its activities are read, so an import that may still land has
+ * had its time, and what it landed is seen; and the accounts are read once more at the end, unchanged.
  */
-export async function reviewStartOver({ host, ...session }: HostDeps, signal?: AbortSignal): Promise<StartOverReview | undefined> {
+async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<StartOverReview | Stopped> {
+  const { host } = deps;
   signal?.throwIfAborted();
   const list = await readAccounts(host);
-  if (list.unusable > 0) return undefined;
+  // Even one whose ID the add-on could never import into: an activity can have been moved there.
+  if (list.unusable > 0) return { kind: "stopped", reason: "unprovable" };
   const accounts = [];
+  const scanned = new Set<string>();
+  const saved = new Set<string>();
   for (const account of list.accounts) {
     signal?.throwIfAborted();
-    const saved = (await readRecord(host, account.id, session)).kind !== "none";
+    const record = await readRecord(host, account.id, deps);
     signal?.throwIfAborted();
-    const count = account.isArchived ? 0 : (await listActivitiesOf(host, account.id)).filter(isAddonRow).length;
-    if (saved || count > 0) accounts.push({ ...named(account), count });
+    if (record.kind !== "none") {
+      saved.add(account.id);
+      const outcome = !final ? undefined : isHidden(account) ? HIDDEN : mayStillLand(deps, account.id, record);
+      if (outcome) return { kind: "account", name: account.name, outcome };
+    }
+    let count = 0;
+    if (!account.isArchived) {
+      count = (await listActivitiesOf(host, account.id)).filter(isAddonRow).length;
+      scanned.add(account.id);
+    }
+    if (saved.has(account.id) || count > 0) accounts.push({ ...named(account), count });
   }
   signal?.throwIfAborted();
-  return { accounts, archived: archivedOf(list), listings: await readSaved(host, signal) };
+  const review = { accounts, archived: archivedOf(list), listings: await readSaved(host, signal) };
+  if (!final) return review;
+  const after = await readAccounts(host);
+  if (after.unusable > 0) return { kind: "stopped", reason: "unprovable" };
+  const hidden = after.accounts.find((account) => saved.has(account.id) && isHidden(account));
+  if (hidden) return { kind: "account", name: hidden.name, outcome: HIDDEN };
+  if (!same(archivedOf(after), review.archived)) return { kind: "stopped", reason: "archived" };
+  return accountsChanged(list.accounts, scanned, after) ? { kind: "stopped", reason: "changed" } : review;
+}
+
+const HIDDEN = { kind: "account-hidden" } as const;
+const isHidden = ({ isArchived, isActive }: HostAccount) => isArchived || !isActive;
+
+/** Read-only. Undefined when what's left can't be shown: Wealthfolio listed an account the add-on can't read. */
+export async function reviewStartOver(deps: HostDeps, signal?: AbortSignal): Promise<StartOverReview | undefined> {
+  const left = await readLeft(deps, false, signal);
+  return "kind" in left ? undefined : left;
 }
 
 /** Clears what `review` showed; the user has said that its archived accounts hold none of the add-on's activities. */
 export async function startOver(deps: HostDeps, review: StartOverReview): Promise<StartOverOutcome> {
   let cleared = 0;
   try {
-    // None is forgotten unless every one can be. Asked before the activities are read, so an import that may
-    // still land has had its time and what it landed is seen; and after, right before the first goes.
-    const early = await obstruction(deps);
-    if (early) return { ...early, cleared };
-    const now = await reviewStartOver(deps);
-    if (!now) return { kind: "stopped", reason: "unprovable", cleared };
+    // No history goes unless every one can, and nothing imported is left anywhere.
+    const now = await readLeft(deps, true);
+    if ("kind" in now) return { ...now, cleared };
     if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
     if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
     if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
-    const late = await obstruction(deps);
-    if (late) return { ...late, cleared };
     for (const { id, name } of now.accounts) {
       const outcome = await forgetAccount(deps, id);
       // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
@@ -106,19 +133,6 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
   } catch (e) {
     return { kind: "failed", error: asHostError(e, "start-over"), cleared };
   }
-}
-
-/** What Forget would refuse at once: an account it can't read, or one with a history that's hidden or whose import may still land. */
-async function obstruction(deps: HostDeps): Promise<{ kind: "stopped"; reason: StartOverStop } | { kind: "account"; name: string; outcome: ForgetOutcome } | undefined> {
-  const list = await readAccounts(deps.host);
-  if (list.unusable > 0) return { kind: "stopped", reason: "unprovable" };
-  for (const { id, name, isArchived, isActive } of list.accounts) {
-    const record = await readRecord(deps.host, id, deps);
-    if (record.kind === "none") continue;
-    const outcome = isArchived || !isActive ? { kind: "account-hidden" } as const : mayStillLand(deps, id, record);
-    if (outcome) return { kind: "account", name, outcome };
-  }
-  return undefined;
 }
 
 /** Why a listing can't be cleared now: something imported may be left, or something changed. */

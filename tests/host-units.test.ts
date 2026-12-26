@@ -1159,7 +1159,11 @@ test("listings: an existing asset is preselected only when an import could use i
   // An ID the add-on couldn't record.
   assert.equal((await ranked([{ id: "a".repeat(62), symbol: "EXIND", name }])).preselected, undefined);
   // An asset of another type on that ticker: the trades would go to a new one.
-  assert.equal((await ranked([{ symbol: "EXIND", name, instrumentType: "INDEX" }])).preselected, undefined);
+  // (Its display code keeps the provider's own result for the ticker out, so it's the only one.)
+  const index = await ranked([{ symbol: "EXIND", name, instrumentType: "INDEX", displayCode: "EXIND.NS" }]);
+  assert.deepEqual([index.options.length, index.options[0].result.isExisting, index.preselected], [1, true, undefined]);
+  // A name of its own that reads like part of its display code is still a name.
+  assert.equal((await ranked([{ symbol: "EXIND", name: "EXAMPLE", displayCode: "EXAMPLE.NS" }], "EXAMPLE LTD")).preselected, 0);
   // A display code that reads like the name is still no name, however it's padded (U+0085 is space to Wealthfolio, not to JavaScript).
   assert.equal((await ranked([{ symbol: "EXIND", displayCode: "\u0085EXIND\u0085" }], "EXIND LTD")).preselected, undefined);
   assert.equal((await ranked([{ symbol: "EXIND", displayCode: ` ${name} ` }])).preselected, undefined);

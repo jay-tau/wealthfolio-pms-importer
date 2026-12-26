@@ -547,8 +547,7 @@ function ownName(result: SearchResult): SearchResult {
   // Trimmed as Wealthfolio does, too: its trim takes characters JavaScript's leaves.
   const plain = (s: string) => rustTrim(s).trim().toUpperCase();
   const codes = [result.symbol, result.canonicalSymbol].map((s) => typeof s === "string" ? plain(s) : undefined);
-  const suffixed = codes.flatMap((code) => code?.endsWith(".NS") || code?.endsWith(".BO") ? [code.slice(0, -3)] : []);
-  const own = (name: SearchResult["shortName"]) => typeof name === "string" && [...codes, ...suffixed].includes(plain(name)) ? undefined : name;
+  const own = (name: SearchResult["shortName"]) => typeof name === "string" && codes.includes(plain(name)) ? undefined : name;
   return { ...result, shortName: own(result.shortName), longName: own(result.longName) };
 }
 
