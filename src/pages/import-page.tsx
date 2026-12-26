@@ -439,6 +439,9 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
   const writingNow = firstRunBusy || importing || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
+  /** Why an import stopped at its own check of everything, with nothing imported. */
+  const rerunNotice = notice === TEXT.changed || notice === TEXT.refusedOnRerun;
+  const now = deps.clock.monotonic();
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
@@ -472,7 +475,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           <Button type="button" variant="outline" onClick={() => cancel(busy.kind, shownId)}>{TEXT.cancel}</Button>
         </div>
       )}
-      {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
+      {/* What stopped an import is said where its steps were (below). */}
+      {notice && <p role={rerunNotice ? undefined : "status"} className="text-sm" data-rerun-notice={rerunNotice ? "" : undefined}>{notice}</p>}
       {notice === TEXT.cancelled && selected.current.length > 0 && (
         <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
@@ -523,10 +527,10 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           {!importable && <p className="text-sm text-muted-foreground">{TEXT.importDisabled}</p>}
         </div>
       )}
-      {progress && <ImportProgress progress={progress} now={deps.clock.monotonic()} />}
-      {/* There before either has anything to say: a screen reader can miss a status that arrives with its text. */}
+      {progress && <ImportProgress progress={progress} now={now} />}
+      {/* There before it has anything to say: a screen reader can miss a status that arrives with its text. */}
       <p role="status" data-import-said className="sr-only">
-        {progress ? progressSaid(progress, deps.clock.monotonic()) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ") : ""}
+        {progress ? progressSaid(progress, now) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ") : rerunNotice ? notice : ""}
       </p>
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} took={outcome.took} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel

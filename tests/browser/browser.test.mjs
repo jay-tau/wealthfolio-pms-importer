@@ -341,8 +341,20 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   await disclosure.click();
   // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
   await h(() => window.harness.setLatency(5));
+  await h(() => {
+    window.said = [];
+    const region = document.querySelector("[data-import-said]");
+    new MutationObserver(() => { if (window.said.at(-1) !== region.textContent) window.said.push(region.textContent); }).observe(region, { childList: true, characterData: true, subtree: true });
+  });
   const workersBefore = await h(() => window.harness.workers());
   const { o, scr } = await imports("s01-inception", "s01", { sent: 20 });
+  // Every step is said, once and in order, then the outcome.
+  const said = await h(() => window.said);
+  assert.deepEqual(said.slice(0, -1), [
+    "Check everything again against Wealthfolio.", "Save the import's plan.", "Send the activities to Wealthfolio.", "Read the stored activities back and check them.",
+    "Wait for Wealthfolio's holdings to match the statement. This can take up to 2 minutes.", "Save the import history.",
+  ]);
+  assert.match(said.at(-1), /^Imported 20 activities in \d+ s\. Wealthfolio's holdings match the statement\. /);
   await h(() => window.harness.clearHooks());
   // The import's two analyses (step 1 again, and the one before the checkpoint) ran in workers too:
   // the reading and the screen's check took two, the import two more, all ended.
@@ -3865,6 +3877,9 @@ test("browser: a change between the check and Import shows the new check, its re
   const notice = frame.locator("[data-rerun-notice]");
   await notice.waitFor();
   assert.equal(await notice.textContent(), "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.");
+  // Said once, in the region that said the import's steps.
+  assert.equal(await frame.locator("[data-import-said]").textContent(), await notice.textContent());
+  assert.equal(await notice.evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   await settleChecked();
   const s = await screen();
   assert.equal(s.verdict, "differs");
@@ -4099,7 +4114,9 @@ test("browser: an import lists its steps and how long it has run, its only count
   const said = await heard();
   assert.equal(new Set(said).size, said.length, "nothing is said twice");
   assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The add-on saved this import`));
-  await h(() => window.harness.resumeClock());
+  await h(() => { window.harness.advance(10_000); window.harness.resumeClock(); });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await imported.locator("p").first().textContent(), done, "the same once Settings has been read again");
   // (Steps that pass within one render are never drawn.)
   const all = ["rerun", "stage", "import", "read-back", "wait", "publish"];
   const forward = async (listed) => {
@@ -4132,8 +4149,10 @@ test("browser: a finished import says how long it took, whatever comes after it"
   await h(() => window.harness.advance(10_000));
   await sleep(1_200);
   assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.", "Settings' read after it isn't counted");
-  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); window.harness.resumeClock(); });
+  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.", "nor when that's done and the page is drawn again");
+  await h(() => window.harness.resumeClock());
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
