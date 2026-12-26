@@ -28,13 +28,13 @@ function CheckItem({ c }: { c: CheckView }) {
         <span className={c.status === "fail" ? "text-destructive" : "text-muted-foreground"}>{c.statusLabel}</span>
       </span>
       {c.findings.length > 0 && (
-        <ul className="ml-6 list-disc text-sm">
+        <ul className="list-disc ps-5 text-sm">
           {c.findings.map((f, i) => (
             <FindingItem key={i} f={f} />
           ))}
         </ul>
       )}
-      {c.hint && <p data-hint className="ml-6 text-sm text-muted-foreground">{c.hint}</p>}
+      {c.hint && <p data-hint className="ps-5 text-sm text-muted-foreground">{c.hint}</p>}
     </li>
   );
 }
@@ -78,7 +78,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
       {other.length > 0 && (
         <div className="flex flex-col gap-1">
           <h3 className="font-medium">{TEXT.otherTitle}</h3>
-          <ul className="ml-6 list-disc text-sm">
+          <ul className="list-disc ps-5 text-sm">
             {other.map((o, i) => (
               <li key={i} data-other={o.finding.code}>
                 {o.finding.message}
@@ -91,7 +91,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
       {blockers.length > 0 && (
         <div className="flex flex-col gap-1">
           <h3 className="font-medium">{TEXT.hostTitle}</h3>
-          <ul className="ml-6 list-disc text-sm" aria-label={TEXT.hostTitle}>
+          <ul className="list-disc ps-5 text-sm" aria-label={TEXT.hostTitle}>
             {blockers.map((b, i) => {
               const security = evaluation!.blockers[i].security;
               return (
@@ -99,7 +99,7 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
                   {b.text}
                   {b.where && <span className="text-muted-foreground"> ({b.where})</span>}
                   {b.code === "asset-deleted" && security !== undefined && onClearAsset && (
-                    <button type="button" className="ml-2 underline" disabled={writing} onClick={() => onClearAsset(security)}>
+                    <button type="button" className="ms-2 underline" disabled={writing} onClick={() => onClearAsset(security)}>
                       {TEXT.clearAsset}
                     </button>
                   )}
@@ -122,28 +122,37 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
         </div>
       )}
       {s && (
-        <div className="flex flex-col gap-1 text-sm" data-summary>
+        <div className="flex flex-col gap-4 text-sm" data-summary>
           {s.recovery && <p>{TEXT.recovery}</p>}
-          {evaluation?.importable && <p>{TEXT.toAdd(s.toAdd)}</p>}
-          {evaluation?.importable && s.days.length > 0 && (
-            <ul className="ml-6 list-disc">
-              {s.days.map((d) => (
-                <li key={d.day}>{TEXT.dayLine(d.day, d.count, d.kinds)}</li>
-              ))}
-            </ul>
-          )}
-          {s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
-          {s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
-          {s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
-          {!hideLockingListings && s.lockingListings.length > 0 && (
+          {evaluation?.importable && (
             <div className="flex flex-col gap-1">
+              <p>{TEXT.toAdd(s.toAdd)}</p>
+              {s.days.length > 0 && (
+                <ul className="list-disc ps-5">
+                  {s.days.map((d) => (
+                    <li key={d.day}>{TEXT.dayLine(d.day, d.count, d.kinds)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {(s.alreadyImported > 0 || s.settlements > 0 || s.pending > 0) && (
+            <div className="flex flex-col gap-1">
+              {s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
+              {s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
+              {s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
+            </div>
+          )}
+          {!hideLockingListings && s.lockingListings.length > 0 && (
+            <div className="flex flex-col gap-2">
               <h3 className="font-medium">{TEXT.lockingListingsTitle}</h3>
-              <ul className="ml-6 list-disc" aria-label={TEXT.lockingListingsTitle}>
+              {/* What to do comes before the list: after a long one it reads as another item. */}
+              {(s.recovery ? [TEXT.recoveryListingsHint] : TEXT.lockingListingsHints).map((text) => <p key={text} className="text-muted-foreground">{text}</p>)}
+              <ul className="list-disc ps-5" aria-label={TEXT.lockingListingsTitle}>
                 {s.lockingListings.map(({ label, name }) => (
                   <li key={label}>{label} — <span data-locking-listing-name>{name}</span></li>
                 ))}
               </ul>
-              <p>{s.recovery ? TEXT.recoveryListingsHint : TEXT.lockingListingsHint}</p>
             </div>
           )}
           {evaluation?.importable && <p className="text-muted-foreground">{s.holdingsCheck ? TEXT.holdingsAfter : TEXT.noHoldingsCheck}</p>}

@@ -20,7 +20,7 @@ import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../an
 import { problemReport } from "../core/index.ts";
 import { sha256Bytes } from "../core/sha256.ts";
 import {
-  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HOLDINGS_TIMEOUT_MS, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
+  type Evaluation, type HostDeps, type ImportOutcome, type ImportStage, HostError, clearDeletedAsset, evaluateDrop, importDrop, periodGateReport, readListing,
 } from "../host/index.ts";
 import { LIMITS } from "../wealthspectrum/limits.ts";
 import { readBytes, readSelection } from "../analysis/selection.ts";
@@ -52,25 +52,23 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
   return `${file.size}:${hash.join(",")}`;
 }
 
-/** The running import's stage; when the import and that stage began, on the clock the holdings wait ends by. */
+/** The running import's stage, and when the import and that stage began. */
 type Progress = { stage: ImportStage; since: number; stageSince: number };
 /** A wait for Wealthfolio's holdings this long gets a line saying so. */
 const SLOW_WAIT_MS = 30_000;
 
-/** The import's stage and running time. The time is outside the status region, so a screen reader
+/** The import's stage and running time: one count, going up. The time is outside the status region, so a screen reader
  * hears each stage once, not every second. */
 function ImportProgress({ progress, now }: { progress: Progress; now: number }) {
-  const waited = progress.stage === "wait" ? now - progress.stageSince : undefined;
-  const left = waited === undefined ? undefined : Math.max(0, Math.ceil((HOLDINGS_TIMEOUT_MS - waited) / 1000));
+  const slow = progress.stage === "wait" && now - progress.stageSince >= SLOW_WAIT_MS;
   return (
     <div className="flex flex-col gap-1 text-sm">
       <div role="status" data-stage={progress.stage} className="flex flex-col gap-1">
         <p>{IMPORT_STAGES[progress.stage]}…</p>
-        {waited !== undefined && waited >= SLOW_WAIT_MS && <p data-slow-wait>{TEXT.slowWait}</p>}
+        {slow && <p data-slow-wait>{TEXT.slowWait}</p>}
       </div>
       <p className="text-muted-foreground tabular-nums" data-import-elapsed>
         {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - progress.since) / 1000)))}
-        {left !== undefined && ` · ${TEXT.waitLeft(TEXT.elapsed(left))}`}
       </p>
     </div>
   );

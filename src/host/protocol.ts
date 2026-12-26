@@ -295,7 +295,7 @@ async function waitAndPublish(deps: HostDeps, accountId: string, p: Planned, run
   const { host } = deps;
   const { analysis, staged, resolved } = p;
   if (analysis.holdingsCheck) {
-    // Worked out before the stage begins, so the page's countdown starts with the wait's own deadline.
+    // Worked out before the stage begins, so the page's 30 seconds until its slow-wait note start with the wait's own deadline.
     const expected = expectedHoldings(analysis, { ...toCoreListings(p.listings), ...resolved });
     enter(run, "wait");
     await waitForHoldings(deps, accountId, expected, run.recalc, run.baseline);

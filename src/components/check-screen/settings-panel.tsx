@@ -8,7 +8,7 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
 import { Badge, Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
 import { ChevronDown, Info, Lock, MoreHorizontal, Pencil, TriangleAlert } from "lucide-react";
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
@@ -60,7 +60,7 @@ const fixReadState = (target: StoredListing, current: StoredListing | undefined)
 const statusIcons = { locked: Lock, change: Pencil, archived: TriangleAlert };
 const statusClasses = { locked: "text-muted-foreground", change: "text-success", archived: "text-warning" };
 const filterColumns = (filters: Filters) => (Object.keys(filters) as FilterColumn[]).filter((column) => filters[column] !== undefined);
-const menuItem = "h-8 w-full justify-start rounded-sm border-0 px-2 text-sm font-normal max-lg:min-h-8";
+const menuItem = "h-8 w-full justify-start rounded-sm border-0 px-2 text-sm font-normal";
 /** Inline, like the table's minimum widths: the add-on ships no stylesheet, so a class Wealthfolio's
  * lacks does nothing, and its rule for spans in narrow windows overrides the class for this. */
 const wrapAnywhere = { overflowWrap: "anywhere" } as const;
@@ -81,10 +81,11 @@ function PriceNotice({ isin }: { isin: string }) {
   );
 }
 
-/** The row's status. The pencil is also a shortcut for ⋯ → Change listing: `change` holds its action,
+/** The row's status. The pencil is also the row's only action, Change listing: `change` holds it,
  * or why it's unavailable (the button then stays focusable, so its tooltip can say so). */
-function StatusIcon({ row, notChecked, showFix, change }: {
+function StatusIcon({ row, notChecked, showFix, change, pencilRef }: {
   row: MappingStatus; notChecked: boolean; showFix: boolean; change: { reason?: string; run?: (button: HTMLElement) => void };
+  pencilRef: Ref<HTMLButtonElement>;
 }) {
   const [open, setOpen] = useState(false);
   const status = listingStatus(row);
@@ -98,7 +99,7 @@ function StatusIcon({ row, notChecked, showFix, change }: {
   const id = `listing-status-${row.isin}`;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger render={<button type="button" aria-label={pencil ? `${TEXT.changeListing} for ${row.isin}` : STATUSES[status]} aria-describedby={open ? id : undefined}
+      <TooltipTrigger ref={pencil ? pencilRef : undefined} render={<button type="button" data-change-available={pencil && change.run ? "" : undefined} aria-label={pencil ? `${TEXT.changeListing} for ${row.isin}` : STATUSES[status]} aria-describedby={open ? id : undefined}
         aria-disabled={pencil && !change.run ? true : undefined} onClick={pencil ? (event) => change.run?.(event.currentTarget) : undefined}
         className={`inline-flex size-6 shrink-0 items-center justify-center rounded-sm p-0 focus-visible:outline-2 focus-visible:outline-ring ${pencil && change.run ? "cursor-pointer" : "cursor-default"} ${statusClasses[status]}`} />}>
         <Icon aria-hidden="true" className="size-3.5" />
@@ -197,13 +198,15 @@ function ConfirmationNotice({ result, reimport, isin, mapping = true, refusal = 
  * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden, filtered, unavailable, refusal, confirmation, fixNotice, onRefusal, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, off, hidden, filtered, unavailable, refusal, confirmation, fixNotice, onRefusal, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   block?: ChangeBlock;
   blocked: boolean;
   canFix: boolean;
   notChecked: boolean;
+  /** The statuses are being read. */
+  scanning: boolean;
   off: boolean;
   hidden: boolean;
   filtered: boolean;
@@ -241,7 +244,9 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
   const rowRead = useRef<AbortController | undefined>(undefined);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
+  /** The row's ⋯, or its pencil: a row has one or the other. */
   const actions = useRef<HTMLButtonElement>(null);
+  const pencil = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLTableCellElement>(null);
   const checking = useRef<HTMLParagraphElement>(null);
@@ -297,9 +302,11 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
     if (view === "preview") moveFocus(detail.current?.querySelector<HTMLElement>('[role="alertdialog"]'));
     if (view === "idle") {
       if (returnOnIdle.current) {
-        const trigger = actions.current;
+        const trigger = actions.current ?? pencil.current;
         const section = trigger?.closest("section");
-        const target = !filtered && !hidden && trigger && !trigger.disabled ? visibleFocus(trigger) : undefined;
+        // While the statuses are being read, the row may be about to swap its pencil and ⋯.
+        const usable = !scanning && trigger && !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true";
+        const target = !filtered && !hidden && usable ? visibleFocus(trigger) : undefined;
         const outside = section?.querySelector<HTMLElement>(`[data-mapping-refusal="${isin}"] [data-row-notice]`)
           ?? (filtered || hidden ? section?.querySelector<HTMLElement>(`[data-mapping-notice="${isin}"] [data-row-notice]`) : undefined);
         // The parent still pins a filtered row for this render; its detail notice is about to move outside.
@@ -502,7 +509,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1 text-foreground font-medium">
           <span className="flex items-center gap-1">
             <StatusIcon row={row} notChecked={notChecked} showFix={showFix}
-              change={{ reason: changeReason, run: canChange ? (pencil) => void open("change", pencil) : undefined }} />
+              pencilRef={pencil} change={{ reason: changeReason, run: canChange ? (pencil) => void open("change", pencil) : undefined }} />
             <span>{listing.symbol}</span>
           </span>
         </TableHead>
@@ -518,19 +525,22 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
         <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
         <TableCell className="w-10 px-2 py-1 text-end">
-          <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
-            <DropdownMenuTrigger ref={actions} disabled={off || phase === "checking"} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || phase === "checking"} data-change-available={canChange ? "" : undefined} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:size-6 max-lg:after:-inset-2" />}>
-              <MoreHorizontal aria-hidden="true" className="size-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
-              <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled={!canChange} data-change-listing
-                className="flex-col items-start gap-0 data-disabled:opacity-100" onClick={() => void open("change")}>
-                <span className={canChange ? undefined : "text-muted-foreground"}>{TEXT.changeListing}</span>
-                {changeReason && <span id={reasonId} className="text-xs text-muted-foreground">{changeReason}</span>}
-              </DropdownMenuItem>
-              {showFix && <DropdownMenuItem aria-label={`Fix listing for ${isin}`} disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {status !== "change" && (
+            <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
+              {/* Off while the statuses are read, without the dimming, which would blink on every read. */}
+              <DropdownMenuTrigger ref={actions} disabled={off || scanning || phase === "checking"} style={scanning && !off ? { opacity: 1 } : undefined} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || scanning || phase === "checking"} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:after:-inset-2" />}>
+                <MoreHorizontal aria-hidden="true" className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
+                <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled data-change-listing
+                  className="flex-col items-start gap-0">
+                  <span>{TEXT.changeListing}</span>
+                  {changeReason && <span id={reasonId} className="text-xs text-muted-foreground">{changeReason}</span>}
+                </DropdownMenuItem>
+                {showFix && <DropdownMenuItem aria-label={`Fix listing for ${isin}`} disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </TableCell>
       </TableRow>
       {(bseScrip || phase !== "idle" || refusal || confirmation || fixNotice) && (
@@ -549,7 +559,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                   {preview.archived.length > 0 && (
                     <fieldset className="flex flex-col gap-2">
                       <legend className="font-medium">Archived accounts</legend>
-                      <ul className="list-disc pl-5">{preview.archived.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
+                      <ul className="list-disc ps-5">{preview.archived.map(({ id, name }) => <li key={id}>{name}</li>)}</ul>
                       <p>Unarchive these accounts in Wealthfolio and choose Check again, or confirm that they hold no PMS trades.</p>
                       <label className="flex items-start gap-2">
                         <input type="checkbox" checked={preview.archivedAcknowledged} disabled={off || card.searching}
@@ -560,7 +570,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                   )}
                   {!needsArchiveReview && (
                     <>
-                      {preview.accounts.length > 0 && <ul className="list-disc pl-5">
+                      {preview.accounts.length > 0 && <ul className="list-disc ps-5">
                         {preview.accounts.map(({ id, count, name, savedHistory }) =>
                           <li key={id}><span>{name} · {count} {count === 1 ? "imported activity" : "imported activities"} remaining</span>{savedHistory && " · saved PMS history"}</li>)}
                       </ul>}
@@ -577,7 +587,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, off, hidden
                         </>
                       )}
                       {history.length > 0 &&
-                        <p>If the guide closes after you delete the imports, use <strong>Forget this account…</strong> for the accounts marked as having saved PMS history. Then use the row’s <strong>⋯ → Change listing</strong> if available, or <strong>⋯ → Fix listing…</strong> again.</p>}
+                        <p>If the guide closes after you delete the imports, use <strong>Forget this account…</strong> for the accounts marked as having saved PMS history. Then use the row’s pencil if it has one, or <strong>⋯ → Fix listing…</strong> again.</p>}
                     </>
                   )}
                   {card.problem && <p role="alert" className="text-sm text-destructive">{card.problem}</p>}
@@ -923,9 +933,13 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const mappings = sortListings((status?.rows ?? plainRows ?? []).map((row: MappingStatus): MappingStatus => {
     const before = describing ? described.current.get(row.isin) : undefined;
     if (!before || !sameListing(before.listing, row.listing)) return row;
-    // Price symbols are the asset's: they go with it when it's cleared from the listing.
-    const prices = before.listing.assetId === row.listing.assetId ? before.prices : undefined;
-    return { ...row, name: row.name ?? before.name, prices: row.prices ?? prices, bseScrip: row.bseScrip ?? before.bseScrip };
+    const { assetId } = row.listing;
+    const sameAsset = before.listing.assetId === assetId;
+    // Its lock or warning stays until the new scan says: every action is off meanwhile.
+    const kept = !status && sameAsset ? { locked: before.locked, archiveReview: before.archiveReview } : {};
+    // Price symbols are an asset's. With none recorded they came from a trade's, which can have changed.
+    const prices = row.prices ?? (sameAsset && assetId !== undefined ? before.prices : undefined);
+    return { ...row, ...kept, name: row.name ?? before.name, prices, bseScrip: row.bseScrip ?? before.bseScrip };
   }), sort);
   useLayoutEffect(() => { described.current = new Map(mappings.map((row) => [row.isin, row])); });
   const activeFilters = filterColumns(filters);
@@ -1000,7 +1014,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">{TEXT.listingsTitle}</h3>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="outline" size="xs" disabled={off} className="max-lg:min-h-8" onClick={() => {
+          <Button type="button" variant="outline" size="xs" disabled={off} onClick={() => {
             if (!canOpen()) return;
             setAccountReadBackFailed(false);
             setListingReadBackFailed(false);
@@ -1047,7 +1061,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                     <TableHead key={column} scope="col" aria-label={label} className="h-9 whitespace-nowrap px-2 py-1" aria-sort={sorted ? (sorted.ascending ? "ascending" : "descending") : undefined}
                       title={label === "Status" ? "Ticker, sorted by Status" : undefined}>
                       <div className="flex items-center justify-between gap-1">
-                        <Button type="button" variant="ghost" size="xs" className="h-7 px-1 font-medium max-lg:min-h-7" disabled={off || listingsFailed}
+                        <Button type="button" variant="ghost" size="xs" className="h-7 px-1 font-medium" disabled={off || listingsFailed}
                           onClick={() => setSort(cycleSort(sort, label))}>
                           {label}{sorted && <span aria-hidden="true">{sorted.ascending ? " ↑" : " ↓"}</span>}
                         </Button>
@@ -1065,7 +1079,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                 const { isin } = row;
                 const filtered = !matchesFilters(row, filters);
                 const shown = !filtered || openRows.has(isin);
-                return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} off={off || listingsFailed}
+                return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} scanning={status === undefined} off={off || listingsFailed}
                   hidden={listingsFailed || !shown} filtered={filtered} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
                   refusal={!listingsFailed && !filtered ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
