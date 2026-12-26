@@ -87,7 +87,8 @@ Replace `<version>` with the downloaded version in the command for your platform
    empty INR securities account or a new one). Use 2–50 UTF-16 code units for a new account name
    after trimming the ends, as Wealthfolio counts them. Spaces inside the name are kept. Most
    characters count as one. Some symbols count as more. You can rename the account later in
-   Wealthfolio. Confirm all matched listings together: the page counts them as they're saved, and
+   Wealthfolio. The page lists each security with the listing it matched.
+   Check the list, use **Change** on any that's wrong, then press **Confirm all** under it. Each line is ticked as it's saved, and
    **Stop** ends it after the current one. The page tells you how many securities
    still need a pick and why a card with eligible results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.

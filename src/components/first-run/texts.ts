@@ -28,7 +28,29 @@ export const manualListingCount = (count: number) => count === 1 ? "1 security s
   : `${count} securities still need you to pick a listing`;
 
 export const SAVING = "Saving…";
-export const CONFIRMING = "Confirming listings";
+/** The list of matched securities. */
+export const MATCHES = {
+  title: "Matched listings",
+  printed: "In your statement",
+  found: "Matched to",
+  searching: "Searching…",
+  unsure: "No sure match",
+  saving: "Being saved",
+  saved: "Confirmed",
+  change: "Change",
+  pick: "Pick",
+  close: "Close",
+  changeFor: (name: string) => `Change the listing for ${name}`,
+  pickFor: (name: string) => `Pick a listing for ${name}`,
+  closeFor: (name: string) => `Close the results for ${name}`,
+  resultsFor: (name: string) => `Listings for ${name}`,
+  confirm: (n: number) => n === 1 ? "Confirm this match" : `Confirm all ${n}`,
+  /** What the list holds: lines to confirm, lines still being searched, lines confirmed. */
+  count: (matched: number, searching: number, saved: number) => [
+    matched > 0 && `${matched} matched`, searching > 0 && `${searching} still searching`, saved > 0 && `${saved} confirmed`,
+  ].filter(Boolean).join(", ") + (matched > 0 ? ". Check, then confirm." : "."),
+} as const;
+export const confirmingListings = (total: number) => `Confirming ${total === 1 ? "1 listing" : `${total} listings`}`;
 export const STOP = "Stop";
 export const STOP_NOW = "Stop now";
 export const STOPPING = "Stopping after this listing…";

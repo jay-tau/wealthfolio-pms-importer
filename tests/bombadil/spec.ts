@@ -37,7 +37,7 @@ const refusedWrites = extract((s) => (s.window as unknown as { harness: { refuse
 /** The visible text outside the listing details allowed by spec §10. */
 const text = extract((s) => {
   const copy = s.document.body.cloneNode(true) as HTMLElement;
-  for (const e of copy.querySelectorAll("[data-listing-card], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) e.remove();
+  for (const e of copy.querySelectorAll("[data-listing-card], [data-match-row], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) e.remove();
   return copy.textContent ?? "";
 });
 /** An import refused for the listing's spelling, and what Settings offers then. */
