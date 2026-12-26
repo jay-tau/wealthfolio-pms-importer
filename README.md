@@ -100,7 +100,7 @@ Replace `<version>` with the downloaded version in the command for your platform
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
-   For a listing that already has imported activities, use the locked row’s **⋯ → Fix listing…** in Settings.
+   You can change it later too, but once it has imported activities that takes more steps.
    Settings blocks listing changes while an import is unfinished. The page shows each stage and how
    long the import has run. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
@@ -117,25 +117,25 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
-Click the **Can change** pencil to pick another listing.
-An unfinished import or Forget blocks changes. If its tooltip says **Not checked yet**, the pencil
-checks the listing directly before the card opens. The other rows have a **⋯** menu instead, which
-offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
-refusal of the initial opening check returns focus to that row’s pencil or **⋯** when it is visible,
-enabled and not about to change. Otherwise, focus goes to a notice already above the table (including a refusal), the
+Click it, whichever it is, to pick another listing. For a listing with imported activities, or while archived accounts may
+hold some, the card says what steps that takes.
+An unfinished import or Forget blocks changes. If its tooltip says **Not checked yet**, the icon
+checks the listing directly before the card opens. Opening the card moves focus into it; Close or a
+refusal of the initial opening check returns focus to that row’s icon when it is visible and
+enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
 row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
 when confirming stays on the card; Close still returns focus. A pending focus move is
-cancelled when you focus another control outside that row's **⋯**, card and menu (for example
-its pencil or lock), or leave the add-on. Clicking plain text that leaves focus on the page itself,
+cancelled when you focus another control outside that row's card (for example
+its icon), or leave the add-on. Clicking plain text that leaves focus on the page itself,
 such as the Settings heading, doesn't cancel it.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
 searching) and **Clear filter**.
 The Ticker menu also sorts and filters by status; the Ticker header shows Status while that sort is active. Filters combine across columns and show removable
-chips and **N of M listings**; **Clear all filters** resets them. An open Change or Fix card stays
-visible. Change and Fix results, including a reason they cannot open, stay visible even when a filter
-hides their row. Sort and filters stay through Refresh but reset when you leave the page. A
+chips and **N of M listings**; **Clear all filters** resets them. An open listing card stays
+visible. What a change came to, including a reason it cannot open, stays visible even when a filter
+hides its row. Sort and filters stay through Refresh but reset when you leave the page. A
 selected value that disappears stays checked with count zero until cleared; Select all includes it.
 Deselecting the last value keeps the filter even when no listings remain. A refusal stays if its
 listing is missing, but clears if a different listing returns for that ISIN.
@@ -144,9 +144,9 @@ Before changing a listing with no recorded asset, unarchive any account that hol
 
 If you imported on the wrong listing:
 
-1. Under **Settings → Confirmed listings**, open the row’s **⋯** menu, choose **Fix listing…**,
-   pick the correct listing and select **Continue**. A listing with a saved asset needs Fix
-   listing while any account is archived.
+1. Under **Settings → Confirmed listings**, click the icon before the ticker,
+   pick the correct listing and select **Continue**. A listing with a saved asset takes these
+   steps while any account is archived, too.
 2. If the guide lists archived accounts, unarchive those holding PMS trades in Wealthfolio and
    select **Check again**. Continue once the list is empty or you can confirm that none of the
    accounts still listed holds PMS trades.
@@ -163,10 +163,9 @@ If you imported on the wrong listing:
 5. Re-import from inception for the accounts whose saved PMS history was forgotten. Accounts
    that only received moved trades have no PMS history to forget or re-import.
 
-If the guide closes, start **⋯ → Fix listing…** again while the old trades remain. For affected
+If the guide closes, click the icon again while the old trades remain. For affected
 accounts marked as having saved PMS history, use **Forget this account…** after deleting their
-imports. Use the row’s pencil when it has one, or open **⋯ → Fix listing…** again to review archived
-accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
+imports, then click the icon again. Resolve any unfinished import before changing the listing. If finishing or releasing it
 fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
 
 Use **Refresh** at the top right of Confirmed listings. The **ⓘ** beside it explains:
