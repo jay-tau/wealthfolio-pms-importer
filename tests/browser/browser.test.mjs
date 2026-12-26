@@ -490,15 +490,11 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   const held = await refused(S01(), "s10 held", undefined, { firstRun: false });
   assert.deepEqual(held.blockers, ["import-pending"]);
   assert.match(held.hold, /About \d+ min \d\d s left/);
-  // The countdown runs: a second later less time is left.
-  const secondsLeft = (text) => {
-    const m = /About (\d+) min (\d\d) s left/.exec(text ?? "");
-    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
-  };
-  const leftAtFirst = secondsLeft(held.hold);
-  await sleep(1_500);
-  const later = secondsLeft(await frame.locator("[data-hold]").textContent());
-  assert.ok(later >= 0 && later < leftAtFirst, `${leftAtFirst} then ${later}`);
+  // The countdown runs: it shows less time within two redraws. (Redrawn each second and rounded up, it can show one second twice.)
+  await frame.waitForFunction((first) => {
+    const seconds = (text) => { const m = /About (\d+) min (\d\d) s left/.exec(text ?? ""); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+    return seconds(document.querySelector("[data-hold]")?.textContent) < seconds(first);
+  }, held.hold, { timeout: 5_000 });
   await h(() => window.harness.advance(10 * 60_000 + 1_000));
   // Shown over before anyone checks again.
   await frame.locator("[data-hold]").getByText("The wait is over: check again.").waitFor({ timeout: 3_000 });
