@@ -859,10 +859,13 @@ without uninstalling it to regain access.
 - The matched securities, those with a preselection and no existing mapping, are a list to check: a line each
   with the printed name, the ISIN, the listing's exchange and ticker and the provider's name for it. Change opens a
   line's results in place, to pick, search or confirm that listing by itself, and Close goes back to the match (found
-  again by the automatic search if the user searched for something else). The securities still searched are lines too.
+  again by the automatic search if the user searched for something else), keeping a refusal in view. A line joins Confirm all again once its results have
+  folded away. The securities still searched are lines too; after two seconds Pick opens one, so a typed search can take over from one that hangs.
   Those that need a pick stay in the list until every first search has an answer, then move out together, each to a
   card of its own above it; so results that land one by one don't push the page about. Until then, Pick opens their
-  results as Change does. A confirmed line stays in its place, ticked, while storage has that listing.
+  results as Change does, and one that's open when they move stays in the list until it's closed. A line that leaves the list with the focus hands it to its card.
+  While a line is being confirmed it shows the listing it's confirmed as. It's ticked once a read shows storage has that
+  listing, and stays in its place, ticked, while storage does. Sent but not read back, it says so.
 - Confirm all, the button after the list's last line, says how many it confirms. It captures the listed ISIN and listing
   pairs at the click, excluding open lines and
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
@@ -1628,7 +1631,7 @@ delete the add-on activities in the account, finish Forget, and import again fro
      the name is non-blank and allows duplicates. The add-on remembers the account by ID, so the user
      can rename it later in Wealthfolio. Account labels and create notices keep spaces inside the name.
      [Wealthfolio 3.14.0 account editor schema](https://github.com/wealthfolio/wealthfolio/blob/v3.14.0/apps/frontend/src/lib/schemas.ts#L93-L103).
-   - Listings: one card per ISIN (§5). Eligible results and results whose only blocker is ownership by another
+   - Listings: a line in the list of matches, or a card, per ISIN (§5). Eligible results and results whose only blocker is ownership by another
      security are visible. Expand Show other results to inspect the remaining results and why
      they are unavailable.
    - A note: "Import into this account from one device only." Step 7's wording adds that two

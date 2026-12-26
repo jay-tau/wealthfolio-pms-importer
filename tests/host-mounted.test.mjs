@@ -216,8 +216,11 @@ const POW = ["EXAMPLE POWER LTD", "INE000Y01012"];
 const BULK = /^(Confirm all \d+|Confirm this match)$/;
 const line = (p, isin) => p.locator(`[data-match-row][data-isin="${isin}"]`);
 const ticked = (p, isin) => p.locator(`[data-match-row][data-isin="${isin}"][data-state="saved"]`);
-/** A security still asked about: its card, or its line in the list while it isn't confirmed. */
-const asked = (p, isin) => p.locator(`[data-listing-card][data-isin="${isin}"], [data-match-row][data-isin="${isin}"]:not([data-state="saved"])`).first();
+/** A security still asked about: its card, or its line in the list until it's confirmed, or sent and not read back. */
+const asked = (p, isin) => p.locator(`[data-listing-card][data-isin="${isin}"], [data-match-row][data-isin="${isin}"]:not([data-state="saved"], [data-state="unsettled"])`).first();
+/** How many times it's asked: its own card, unless that's folding away, and its line. */
+const timesAsked = (p, isin) => p.locator(`[data-question="${isin}"], [data-match-row][data-isin="${isin}"]:not([data-state="saved"], [data-state="unsettled"])`)
+  .evaluateAll((all) => all.filter((e) => !e.closest("[data-folding]")).length);
 /** Waits until something can be answered again: a search box, or a line's Change. */
 const answerable = (p) => p.waitForFunction(() => document.querySelector('input[aria-label^="Search for"]:enabled, [data-match-row][data-state="matched"] button:enabled') !== null);
 /** Waits until the first searches of this many securities are over. */
@@ -337,7 +340,7 @@ test("mounted: a read that asks for a listing again wins over the answer just gi
   await p.getByRole("button", { name: "Confirm this listing" }).click();
   await p.waitForFunction(() => window.harness.host.calls.filter((c) => c === "listAccounts").length >= 3);
   await p.waitForTimeout(100);
-  assert.equal(await asked(p, "INE000X01014").count(), 1, "the question is asked again");
+  assert.equal(await timesAsked(p, "INE000X01014"), 1, "the question is asked again");
   assert.deepEqual(await p.evaluate(() => window.done), [], "not finished");
   assert.deepEqual(errors, []);
   await quiet();
@@ -1446,7 +1449,7 @@ test("mounted: a refused confirmation keeps its message through the read and the
   await p.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Confirm this listing" && !b.disabled));
   await p.waitForTimeout(200);
   assert.equal(await p.getByText("A call to Wealthfolio failed").count(), 1, "still shown after the read and the ranking");
-  assert.equal(await asked(p, "INE000X01014").count(), 1, "the card is still open");
+  assert.equal(await timesAsked(p, "INE000X01014"), 1, "the card is still open");
   // A new search the user starts is a new result set: the refusal goes with the old one.
   await p.getByLabel("Search for EXAMPLE INDUSTRIES LTD's listing").fill("EXAMPLE");
   await p.getByRole("button", { name: "Search" }).click();
@@ -1867,7 +1870,7 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   await asked(p, "INE000X01014").waitFor({ state: "detached" });
   await answerable(p);
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
-  assert.equal(await asked(p, "INE000Y01012").count(), 1);
+  assert.equal(await timesAsked(p, "INE000Y01012"), 1);
   await bulk.waitFor({ state: "detached" });
   assert.equal(await manual.count(), 1);
   assert.equal(await p.getByRole("button", { name: "Confirm this listing" }).isDisabled(), true);
@@ -1897,7 +1900,7 @@ test("mounted: confirm all skips doubtful cards and stops after an uncertain wri
   await asked(second.p, "INE000X01014").waitFor({ state: "detached" });
   await answerable(second.p);
   assert.equal(await second.p.evaluate(() => window.harness.host.storage.has("isin:INE000Y01012")), false);
-  assert.equal(await asked(second.p, "INE000Y01012").count(), 1);
+  assert.equal(await timesAsked(second.p, "INE000Y01012"), 1);
   await second.quiet();
   await second.p.close();
   assert.deepEqual(second.errors, []);
@@ -1971,7 +1974,7 @@ test("mounted: confirm all leaves a repair card for individual confirmation", { 
   await searched(p, 2);
   await p.getByRole("button", { name: BULK }).click();
   await asked(p, "INE000Y01012").waitFor({ state: "detached" });
-  assert.equal(await asked(p, "INE000X01014").count(), 1);
+  assert.equal(await timesAsked(p, "INE000X01014"), 1);
   assert.equal(await p.evaluate(() => window.harness.host.storage.has("listing:584e5345:4558494e44")), false);
   await p.getByRole("button", { name: "Repair EXIND on NSE" }).click();
   await asked(p, "INE000X01014").waitFor({ state: "detached" });
@@ -2707,7 +2710,10 @@ test("mounted: Stop now ends confirm all while a read hangs", { skip }, async ()
   await p.getByRole("button", { name: "Stop now" }).click();
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.equal(await savedListings(p), 1);
-  assert.deepEqual(await states(p), ["saved", "matched", "matched", "matched"]);
+  // Sent, but no read has shown it since: it isn't ticked, nor counted.
+  assert.deepEqual(await states(p), ["unsettled", "matched", "matched", "matched"]);
+  await line(p, "INE000W01016").getByText("Sent, but not read back yet").waitFor();
+  assert.equal(await p.locator("[data-match-count]").textContent(), "3 matched. Check, then confirm.");
   assert.equal(await p.getByRole("button", { name: "Confirm all 3" }).isDisabled(), true);
   assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings", "no confirmation reconciled yet");
   await p.evaluate(() => window.releaseHung());
@@ -2759,6 +2765,221 @@ test("mounted: confirm all leaves the way to read again with the focus when its 
   await refresh.click();
   await refresh.waitFor({ state: "detached" });
   assert.deepEqual(await states(p), ["saved"]);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+/** Two made-up listings where the second's match isn't sure (its provider name differs), and calls a test can hold. */
+async function oneUnsure(p, { account = true } = {}) {
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, ["Doubtful Power Ltd", b[1]]]), [CLIENT, IND, POW]);
+  if (account) await p.getByRole("button", { name: "Create account" }).click();
+  await p.locator(`[data-question="${POW[1]}"] fieldset`).waitFor();
+}
+/** The first search for a query waits for the test; later ones, and other queries, don't. */
+const holdSearch = (p, query) => p.evaluate((query) => {
+  const { host } = window.harness;
+  const search = host.searchTicker.bind(host);
+  let held = false;
+  const wait = new Promise((resolve) => { window.releaseSearch = resolve; });
+  host.searchTicker = async (q) => { if (q === query && !held) { held = true; await wait; } return search(q); };
+}, query);
+const otherListing = (p) => p.evaluate((isin) => {
+  const { host } = window.harness;
+  const { result } = host.tickers.find(({ isins }) => isins?.includes(isin));
+  host.tickers.push({ isins: [isin], result: { ...result, symbol: "EXALT.NS", canonicalSymbol: "EXALT", longName: "Alternate Example EXIND", shortName: "Alternate Example" } });
+}, IND[1]);
+
+test("mounted: a double-click's second click never starts another confirm all", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await holdSearch(p, "EXPOW");
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  const bulk = p.getByRole("button", { name: "Confirm this match", disabled: false });
+  const click = (detail) => bulk.evaluate((button, detail) => button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })), detail);
+  await bulk.waitFor();
+  await click(1);
+  await ticked(p, IND[1]).waitFor();
+  await p.evaluate(() => window.releaseSearch());
+  await bulk.waitFor();
+  await click(2);
+  await p.waitForTimeout(100);
+  assert.deepEqual([await savedListings(p), await states(p)], [1, ["saved", "matched"]]);
+  await click(1);
+  await ticked(p, POW[1]).waitFor();
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all keeps its line and its Stop when a lost reply has landed and the reading back hangs", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await oneUnsure(p);
+  await p.evaluate(([, isin]) => {
+    let landed = false;
+    window.harness.host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "after" && args[0] === "isin:" + isin) { landed = true; throw new Error("lost reply"); }
+      // The other card's ranking, once the mapping is read back.
+      if (landed && phase === "before" && name === "storageGet" && args[0] === "listing:584e5345:4558504f57") {
+        window.hung = true;
+        await new Promise((resolve) => { window.releaseHung = resolve; });
+      }
+    });
+  }, IND);
+  await p.getByRole("button", { name: "Confirm this match", disabled: false }).click();
+  await p.waitForFunction(() => window.hung);
+  assert.deepEqual(await states(p), ["saving"]);
+  await p.getByRole("button", { name: "Stop", exact: true }).click();
+  await p.getByRole("button", { name: "Stop now" }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  assert.deepEqual(await states(p), ["saved"], "the read had found it before its Stop");
+  await p.evaluate(() => window.releaseHung());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a line whose search never comes back can be picked by hand", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await holdSearch(p, "EXPOW");
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await searched(p, 1);
+  const pick = line(p, POW[1]).getByRole("button", { name: "Pick a listing for EXAMPLE POWER LTD" });
+  assert.equal(await pick.count(), 0, "not while a quick search runs");
+  await pick.click();
+  const card = line(p, POW[1]).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXPOW");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /^NSE · EXPOW\b/ }).check();
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await ticked(p, POW[1]).waitFor();
+  await p.evaluate(() => window.releaseSearch());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a line joins confirm all only once what it showed has folded away, and says what it's saved as", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await otherListing(p);
+  await fourMatched(p, 0);
+  const open = line(p, IND[1]);
+  await open.getByRole("button", { name: /^Change / }).click();
+  await open.getByRole("radio", { name: /^NSE · EXALT\b/ }).check();
+  const during = await open.evaluate(async (row) => {
+    [...row.querySelectorAll("button")].find((b) => b.textContent === "Close").click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return [row.querySelector("[data-folding]") !== null, [...document.querySelectorAll("button")].find((b) => /^Confirm all/.test(b.textContent)).textContent];
+  });
+  assert.deepEqual(during, [true, "Confirm all 3"], "its other pick is still in view");
+  await p.getByRole("button", { name: "Confirm all 4" }).waitFor();
+
+  await open.getByRole("button", { name: /^Change / }).click();
+  assert.equal(await open.getByRole("radio", { name: /^NSE · EXIND\b/ }).isChecked(), true, "closing dropped the other pick");
+  await open.getByRole("radio", { name: /^NSE · EXALT\b/ }).check();
+  await p.evaluate((isin) => {
+    const held = new Promise((resolve) => { window.releaseWrite = resolve; });
+    window.harness.host.hooks.push(async ({ name, phase, args }) => { if (name === "storageSet" && phase === "before" && args[0] === "isin:" + isin) await held; });
+  }, IND[1]);
+  await open.getByRole("button", { name: "Confirm this listing" }).click();
+  await p.locator(`[data-match-row][data-isin="${IND[1]}"][data-state="saving"]`).waitFor();
+  const shown = () => open.locator("span:not(:has(span))").evaluateAll((parts) => parts.map((e) => e.textContent).find((t) => /^NSE · /.test(t)));
+  assert.equal(await shown(), "NSE · EXALT", "not the match it was changed from");
+  await p.evaluate(() => window.releaseWrite());
+  await ticked(p, IND[1]).waitFor();
+  assert.equal(await shown(), "NSE · EXALT");
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+for (const lost of [false, true]) {
+  test("mounted: a line " + (lost ? "whose reply and" : "whose") + " read back failed is ticked once Refresh finds it saved", { skip }, async () => {
+    const { p, errors, quiet } = await page({ lines: "closed" });
+    // The account isn't chosen, so the questions stay.
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    await searched(p, 1);
+    await p.evaluate(([isin, lost]) => {
+      window.failing = true;
+      window.harness.host.hooks.push(({ name, phase, args }) => {
+        if (lost && name === "storageSet" && phase === "after" && args[0] === "isin:" + isin) throw new Error("lost reply");
+        if (window.failing && name === "listAccounts" && phase === "before" && window.harness.host.storage.has("isin:" + isin)) throw new Error("unreachable");
+      });
+    }, [IND[1], lost]);
+    await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
+    await p.getByRole("button", { name: "Confirm this listing" }).click();
+    const refresh = p.getByRole("button", { name: "Refresh", exact: true });
+    await refresh.waitFor();
+    assert.equal(await ticked(p, IND[1]).count(), 0, "nothing has read it back");
+    await p.evaluate(() => { window.failing = false; });
+    await refresh.click();
+    await ticked(p, IND[1]).waitFor();
+    assert.equal(await p.getByRole("alert").count(), 0, "no failure is left on it");
+    assert.equal(await p.locator("[data-match-count]").textContent(), "Confirmed 1 listing");
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors.filter((e) => !/lost reply|unreachable/.test(e)), []);
+  });
+}
+
+test("mounted: Close keeps why a line's confirmation failed", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await fourMatched(p, 0);
+  await p.evaluate((isin) => {
+    let failed = false;
+    window.harness.host.hooks.push(({ name, phase, args }) => {
+      if (failed || name !== "storageSet" || phase !== "before" || args[0] !== "isin:" + isin) return;
+      failed = true;
+      throw new Error("unreachable");
+    });
+  }, IND[1]);
+  const open = line(p, IND[1]);
+  await open.getByRole("button", { name: /^Change / }).click();
+  await open.getByRole("button", { name: "Confirm this listing" }).click();
+  await open.getByRole("alert").getByText(/^A call to Wealthfolio failed/).waitFor();
+  await open.getByRole("button", { name: /^Close / }).click();
+  await open.locator("[data-listing-card]").waitFor({ state: "detached" });
+  await open.getByRole("alert").getByText(/^A call to Wealthfolio failed/).waitFor();
+  // Confirmed after all, it goes.
+  await p.getByRole("button", { name: "Confirm all 4" }).click();
+  await ticked(p, IND[1]).waitFor();
+  assert.equal(await open.getByRole("alert").count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors.filter((e) => !/unreachable/.test(e)), []);
+});
+
+test("mounted: a line that leaves the list for a card of its own hands it the focus", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await holdSearch(p, "EXIND");
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, ["Doubtful Power Ltd", b[1]]]), [CLIENT, IND, POW]);
+  await searched(p, 1);
+  await line(p, POW[1]).getByRole("button", { name: /^Pick / }).press("Enter");
+  await p.evaluate(() => window.releaseSearch());
+  await searched(p, 2);
+  assert.equal(await line(p, POW[1]).locator("[data-listing-card]").count(), 1, "open, it stays in the list");
+  await line(p, POW[1]).getByRole("button", { name: /^Close / }).press("Enter");
+  await p.locator(`[data-question="${POW[1]}"]`).waitFor();
+  assert.equal(await line(p, POW[1]).count(), 0);
+  assert.equal(await p.evaluate(() => document.activeElement.getAttribute("data-question")), POW[1]);
+  assert.equal(await timesAsked(p, POW[1]), 1);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: in a narrow window a line's listing goes under its name, over nothing", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await p.addStyleTag({ content: ".flex { display: flex } .flex-col { flex-direction: column } .gap-3 { gap: 0.75rem } .text-xs { font-size: 0.75rem } .font-mono { font-family: monospace }" });
+  await fourMatched(p, 0);
+  const apart = () => line(p, IND[1]).evaluate((row) => {
+    const box = (text) => { const r = document.createRange(); r.selectNodeContents([...row.querySelectorAll("span")].find((s) => s.children.length === 0 && s.textContent === text)); return r.getBoundingClientRect(); };
+    const isin = box("INE000X01014"), listing = box("NSE · EXIND"), button = row.querySelector("button").getBoundingClientRect();
+    return { beside: listing.left >= isin.right, under: listing.top >= isin.bottom, clear: listing.right <= button.left && isin.right <= button.left };
+  });
+  await p.setViewportSize({ width: 900, height: 700 });
+  assert.deepEqual(await apart(), { beside: true, under: false, clear: true });
+  await p.setViewportSize({ width: 320, height: 700 });
+  assert.deepEqual(await apart(), { beside: false, under: true, clear: true });
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);

@@ -37,6 +37,7 @@ export const MATCHES = {
   unsure: "No sure match",
   saving: "Being saved",
   saved: "Confirmed",
+  unsettled: "Sent, but not read back yet",
   change: "Change",
   pick: "Pick",
   close: "Close",
@@ -48,7 +49,7 @@ export const MATCHES = {
   /** What the list holds: lines to confirm, lines still being searched, lines confirmed. */
   count: (matched: number, searching: number, saved: number) => [
     matched > 0 && `${matched} matched`, searching > 0 && `${searching} still searching`, saved > 0 && `${saved} confirmed`,
-  ].filter(Boolean).join(", ") + (matched > 0 ? ". Check, then confirm." : "."),
+  ].filter(Boolean).join(", ").replace(/.$/, matched > 0 ? "$&. Check, then confirm." : "$&."),
 } as const;
 export const confirmingListings = (total: number) => `Confirming ${total === 1 ? "1 listing" : `${total} listings`}`;
 export const STOP = "Stop";

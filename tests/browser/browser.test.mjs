@@ -4986,7 +4986,7 @@ test("browser listings: a failed batch can be retried after clearing and re-addi
   await frame.getByRole("button", { name: "Confirm all 3", disabled: false }).waitFor();
   await batch.click();
   for (const [isin, symbol] of [[ISIN.IND, "EXIND"], [ISIN.POW, "EXPOW"], [ISIN.ETF, "EXETF"]]) {
-    await unconfirmed(isin).waitFor({ state: "detached" });
+    await frame.locator(`[data-match-row][data-isin="${isin}"][data-state="saved"]`).getByText(`NSE · ${symbol}`, { exact: true }).waitFor();
     assert.equal((await h((i) => window.harness.mapping(i), isin)).symbol, symbol);
   }
 });
