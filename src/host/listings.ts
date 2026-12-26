@@ -538,27 +538,15 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-/** An existing asset the import would take as it is: priced by the market, and not one Wealthfolio would respell. */
-const usableAsset = ({ listing, result }: ListingOption) => result.quoteMode !== "MANUAL" && listing !== undefined && createdSymbol(listing.symbol, listing.exchangeMic) === listing.symbol;
+/** An existing asset the import would take, as far as the search says: an ID it accepts, priced by the market, and not one Wealthfolio would respell. */
+const usableAsset = ({ listing, result }: ListingOption) => validAssetId(result.existingAssetId) && result.quoteMode === "MARKET" &&
+  listing !== undefined && createdSymbol(listing.symbol, listing.exchangeMic) === listing.symbol;
 
 /** An existing asset's own names: 3.14.0 gives its ticker or display code as the name of one that has none. */
 function ownName(result: SearchResult): SearchResult {
-  const code = [result.symbol, result.canonicalSymbol].map((s) => s?.toUpperCase());
-  const own = (name: SearchResult["shortName"]) => typeof name === "string" && code.includes(name.trim().toUpperCase()) ? undefined : name;
+  const codes = [result.symbol, result.canonicalSymbol].map((s) => typeof s === "string" ? s.trim().toUpperCase() : undefined);
+  const own = (name: SearchResult["shortName"]) => typeof name === "string" && codes.includes(name.trim().toUpperCase()) ? undefined : name;
   return { ...result, shortName: own(result.shortName), longName: own(result.longName) };
-}
-
-/**
- * Whether the existing asset a result named is another listing now, or has another name: what the user
- * confirmed isn't what would be saved. One that can't be read is the import's to refuse (spec §6).
- */
-async function assetReplaced(host: HostPort, { result }: ListingOption, listing: StoredListing): Promise<boolean> {
-  const read = await readProfile(host, result.existingAssetId!);
-  if (read.kind !== "ok") return read.kind === "not-found";
-  const { instrumentSymbol, instrumentExchangeMic, name } = read.profile;
-  const { shortName, longName } = ownName(result);
-  const shown = [shortName, longName].filter(tidy);
-  return instrumentSymbol !== listing.symbol || instrumentExchangeMic !== listing.exchangeMic || (shown.length > 0 && !shown.some((n) => n === name));
 }
 
 export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable | null, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
@@ -1009,7 +997,7 @@ export function repairListing(host: HostPort, locks: KeyedQueue, isin: string, l
  * right after a re-read of what it depends on (spec §7.2's tab rule): the index before the index
  * write (a confirmation of the same listing repairs a missing entry too); the listing's owner before
  * the owner key's; before the mapping's, on a change the whole guard again, then the existing
- * asset's owner and its listing and name, the index, the mapping itself and the owner key; the old owner key, then the
+ * asset's owner, the index, the mapping itself and the owner key; the old owner key, then the
  * mapping (still the new listing), before the old key's delete; and the listing's owner, then the
  * mapping, before an owner key's repair. "changed" when one of them isn't what it was.
  */
@@ -1045,7 +1033,6 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (option.result.existingAssetId) {
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
-      if (await assetReplaced(host, option, listing)) return { ok: false, reason: "changed" };
     }
     // The tab rule (spec §7.2): each write right after a re-read of what it depends on.
     await addToIndex(host, isin);
@@ -1070,7 +1057,6 @@ export function confirmListing(host: HostPort, locks: KeyedQueue, isin: string, 
     if (option.result.existingAssetId) {
       const assetHolder = await assetOwner(host, option.result.existingAssetId);
       if (assetHolder !== undefined && assetHolder !== isin) return { ok: false, reason: "asset-taken" };
-      if (await assetReplaced(host, option, listing)) return { ok: false, reason: "changed" };
     }
     if (!(await readIndex(host)).includes(isin)) return { ok: false, reason: "changed" };
     if ((await storageRead(host, listingKey(isin))) !== (existing ? serializeListing(existing) : null)) return { ok: false, reason: "changed" };

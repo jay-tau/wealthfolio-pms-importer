@@ -101,11 +101,12 @@ test("Start over: an account it can't read, or a listing it can't", async () => 
   assert.equal(await reviewStartOver(f.deps), undefined);
   assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "unprovable", cleared: 0 });
   // One whose ID the add-on could never import into, too: an activity can have been moved there.
-  f.host.listAccounts = async () => [...await real(), { ...f.host.addAccount({ name: "EXAMPLE OTHER" }), id: "ACC:2" }] as never;
-  assert.equal(await reviewStartOver(f.deps), undefined);
+  const other = { ...f.host.addAccount({ name: "EXAMPLE OTHER" }), id: "ACC:2" };
   f.host.accounts = [];
-  assert.equal(f.host.storage.has(listingKey(IND)), true);
-  assert.equal(before.length > 0, true);
+  f.host.listAccounts = async () => [...await real(), other] as never;
+  assert.equal(await reviewStartOver(f.deps), undefined);
+  assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "unprovable", cleared: 0 });
+  assert.equal(f.host.snapshot(), before);
   f.host.listAccounts = real;
   assert.deepEqual(await reviewed(f.deps), { kind: "done", cleared: 3 });
   assert.equal(f.host.storage.has(listingKey(POW)), false);
@@ -131,6 +132,25 @@ test("Start over: no history goes unless every one can: an import that may still
   assert.equal(f.host.snapshot().includes(accountKey(f.id)), true, "the first account keeps its history");
   f.host.accounts.find(({ id }) => id === other.id)!.isActive = true;
   assert.equal((await reviewed(f.deps)).kind, "done");
+});
+
+test("Start over: what an import landed just before its time ran out is seen before any history goes", async () => {
+  const f = await imported();
+  f.deleteImports(f.id);
+  const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
+  f.host.storage.set(accountKey(other.id), serializeRecord({
+    fingerprint: "e".repeat(64), timezone: TZ, generation: "other", to: null, digest: digestOf([], null), intervalDates: [],
+    batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64), submittedAt: f.deps.clock.now(), submissionId: "example-1" },
+  }));
+  const review = (await reviewStartOver(f.deps))!;
+  // Its record is read for the hold, which runs out; the row lands with that.
+  f.host.hooks.push((e) => {
+    if (e.name !== "storageGet" || e.phase !== "after" || e.args[0] !== accountKey(other.id) || f.host.addonRows(other.id).length) return;
+    f.w.clock.advance(IMPORT_SETTLED_MS);
+    f.host.addForeignRow(other.id, { sourceRecordId: "addon:pms-importer:example-late" });
+  });
+  assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "activities-remain", cleared: 0 });
+  assert.equal(f.host.storage.has(accountKey(f.id)), true);
 });
 
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {

@@ -223,9 +223,9 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
     [{ kind: "failed", error, cleared: 1 }, `${error.message} Press Start over again to finish.`],
   ];
   for (const [o, want] of over) assert.equal(startOverText(o), want);
-  assert.match(START_OVER.clears(3), /import history in the add-on and all 3 confirmed listings\. It deletes no account or activity/);
+  assert.match(START_OVER.clears(3), /import history of every account Wealthfolio lists and all 3 confirmed listings\. It deletes no account or activity/);
   assert.match(START_OVER.clears(1), /and the 1 confirmed listing\./);
-  assert.match(START_OVER.clears(0), /import history in the add-on\. It deletes/);
+  assert.match(START_OVER.clears(0), /import history of every account Wealthfolio lists\. It deletes/);
   assert.equal(FORGET_OUTCOMES.activitiesRemain(1), "The account still has 1 activity from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.");
   // Every fixed text: no figure with a decimal point, no ISIN, no client code.
   // The wait's limit is in words on the page: the protocol's own.

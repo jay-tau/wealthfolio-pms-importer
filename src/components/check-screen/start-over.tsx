@@ -80,7 +80,7 @@ export function StartOver({ deps, off, saved, seen, run }: {
   const unanswered = shown !== undefined && shown.archived.length > 0 && answered !== shown;
   /** What a screen reader hears: it's there before it has anything to say. */
   const heard = said?.text ?? (review === "reading" ? START_OVER.reading : review === "failed" ? START_OVER.unread
-    : !shown ? "" : left.length > 0 ? `${START_OVER.first} ${left.map(({ name }) => name).join(", ")}.` : START_OVER.ready);
+    : !shown ? "" : left.length > 0 ? START_OVER.heardLeft(left.map(({ name }) => name).join(", ")) : shown.archived.length > 0 ? START_OVER.heardArchived : START_OVER.ready);
   return (
     <div data-start-over className="flex flex-col gap-2 border-t pt-4" onBlur={({ relatedTarget }) => { if (relatedTarget && !(relatedTarget as HTMLElement).closest("[data-start-over]")) acted.current = false; }}>
       <h3 className="font-medium">{START_OVER.title}</h3>

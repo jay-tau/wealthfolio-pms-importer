@@ -5015,17 +5015,17 @@ test("browser listings: Start over names what to delete first, then clears every
   const before = await h(() => window.harness.snapshot());
   // Each step takes the focus the last one's button had, and is said.
   const heard = () => frame.locator('[data-start-over] > [role="status"]').textContent();
-  assert.equal(await heard(), "First, in Wealthfolio, delete these accounts, or this add-on's activities in them: PMS.");
+  assert.equal(await heard(), "These accounts still have activities this add-on imported: PMS.");
   await startOverPanel().getByRole("button", { name: "Check again" }).press("Enter");
   await button("Clear everything").waitFor();
   assert.equal(await startOverPanel().evaluate((panel) => panel === document.activeElement), true);
-  assert.equal(await heard(), "Nothing this add-on imported is left in the accounts Wealthfolio lists.");
+  assert.equal(await heard(), "No activity this add-on imported is left in Wealthfolio's accounts.");
   assert.equal(await h(() => window.harness.snapshot()), before, "looking changes nothing");
   await button("Clear everything").press("Enter");
   const outcome = frame.locator('[data-start-over-outcome="done"]');
   await outcome.waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  assert.match(await outcome.textContent(), /^Cleared\./);
+  assert.match(await outcome.textContent(), /^Cleared: /);
   assert.equal(await heard(), await outcome.textContent());
   assert.equal(await outcome.evaluate((element) => element === document.activeElement), true);
   assert.deepEqual(await confirmedIsins(), []);
@@ -5038,7 +5038,7 @@ test("browser listings: Start over names what to delete first, then clears every
   await imports("s01-inception", "s01");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal((await confirmedIsins()).length, 3);
-  assert.equal(await frame.getByText(/^Cleared\./).count(), 0);
+  assert.equal(await frame.getByText(/^Cleared: /).count(), 0);
 });
 
 test("browser listings: Start over waits for an answer about archived accounts, and stops when something is imported meanwhile", { skip }, async () => {
@@ -5090,15 +5090,37 @@ test("browser listings: Start over says when it can't check what's left, and can
 test("browser listings: Start over is there for saved listings the add-on can't read, and clears them", { skip }, async () => {
   await reset();
   await check(S01(), "unreadable listing: first run");
-  await h((isin) => window.harness.breakListing(isin), ISIN.IND);
+  await h((isin) => { window.harness.breakListing(isin); window.harness.addArchivedAccount("Example Archive"); }, ISIN.IND);
   await button("Refresh").click();
   await frame.getByText("Couldn't read the confirmed listings.").waitFor();
   await button("Start over…").click();
   await startOverPanel().getByText(/all 3 confirmed listings/).waitFor();
+  assert.match(await frame.locator('[data-start-over] > [role="status"]').textContent(), /It can't see archived ones, and asks about them\.$/);
+  await startOverPanel().getByRole("checkbox").check();
+  // A Refresh that fails again still reads this again, and its answer goes.
+  await button("Refresh").click();
+  await frame.waitForFunction(() => { const box = document.querySelector("[data-start-over] input[type=checkbox]"); return box && !box.checked; });
+  await startOverPanel().getByRole("checkbox").check();
   await button("Clear everything").click();
   await frame.locator('[data-start-over-outcome="done"]').waitFor();
   await frame.getByText("No listing is confirmed yet.").waitFor();
   assert.equal(await frame.getByText("Couldn't read the confirmed listings.").count(), 0);
+});
+
+test("browser listings: a Start over that fails part of the way says so, and pressed again clears the rest", { skip }, async () => {
+  await reset();
+  await check(S01(), "partial start over: first run");
+  await h(() => window.harness.failNthDelete(2));
+  await button("Start over…").click();
+  await button("Clear everything").click();
+  await frame.locator('[data-start-over-outcome="stopped"]').getByText(/Press Start over again to finish\.$/).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal((await confirmedIsins()).length, 2);
+  await button("Start over…").click();
+  await startOverPanel().getByText(/the 2 confirmed listings/).waitFor();
+  await button("Clear everything").click();
+  await frame.locator('[data-start-over-outcome="done"]').waitFor();
+  assert.deepEqual(await confirmedIsins(), []);
 });
 
 test("browser listings: a Start over that stops leaves the re-import a changed listing asked for", { skip }, async () => {

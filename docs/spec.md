@@ -851,8 +851,8 @@ without uninstalling it to regain access.
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
   share. A result for an asset Wealthfolio already has carries no provider kind. It can match without one, since the table
   gives that ticker to this ISIN alone, if it's the only asset on that ticker, its own name (not the ticker Wealthfolio gives for one that has none) agrees,
-  it's priced by the market, and Wealthfolio wouldn't respell it. Confirming a listing found as an existing asset re-reads that asset:
-  on another listing now, or under another name, it's refused as changed.
+  it's priced by the market, the add-on accepts its ID, and Wealthfolio wouldn't respell it. What's confirmed is the listing, an exchange and a ticker, not that
+  asset: the import resolves the asset on it, and checks it (above). A name is a label the user can edit; it decides only what's preselected.
 - If a card has an eligible result and no preselection, it says why the add-on left it unselected
   and what to check before confirming a listing. An unavailable table, a missing row, several matches,
   conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
@@ -1614,9 +1614,9 @@ imported (a deposit or a charge as much as a trade), or unarchives it and checks
 can't read stops it, even one whose ID it could never import into: an activity can have been moved there. What it says
 is read again whenever Settings reads its lists again or another drop is shown, and an answer goes with the reading it was given to.
 
-**Clear everything** takes the page's write turn and reads all of that again. The archived accounts and the listings must be the
-ones shown. Every account with a record must be one Forget wouldn't refuse at once: listed, active, not archived, and with no import that may still
-land. Only then does it forget the first. On the listings' queue it then deletes each `isin:` mapping it showed, one
+**Clear everything** takes the page's write turn. Every account with a record must be one Forget wouldn't refuse at once: active, not
+archived, and with no import that may still land. Then it reads all of that again: no add-on activity left, and the archived accounts and the listings the
+ones shown. Only then does it forget the first. On the listings' queue it then deletes each `isin:` mapping it showed, one
 at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means
 another tab began an import), their activities, none the add-on's, the accounts again, then the index, still naming the ISIN, and the mapping re-read, still
 the same text. A mapping the add-on can't read is cleared the same way. Then go the listing's name and owner keys, each while it still names that ISIN and the

@@ -83,16 +83,21 @@ export async function reviewStartOver({ host, ...session }: HostDeps, signal?: A
 export async function startOver(deps: HostDeps, review: StartOverReview): Promise<StartOverOutcome> {
   let cleared = 0;
   try {
+    // None is forgotten unless every one can be: what Forget itself would refuse at once. Before the activities
+    // are read, so an import that may still land has had its time, and what it landed is seen.
+    const list = await readAccounts(deps.host);
+    if (list.unusable > 0) return { kind: "stopped", reason: "unprovable", cleared };
+    for (const account of list.accounts) {
+      const record = await readRecord(deps.host, account.id, deps);
+      if (record.kind === "none") continue;
+      const outcome = account.isArchived || !account.isActive ? { kind: "account-hidden" } as const : mayStillLand(deps, account.id, record);
+      if (outcome) return { kind: "account", name: account.name, outcome, cleared };
+    }
     const now = await reviewStartOver(deps);
     if (!now) return { kind: "stopped", reason: "unprovable", cleared };
     if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
     if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
     if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
-    // None is forgotten unless every one can be: what Forget itself would refuse at once.
-    for (const { id, name } of now.accounts) {
-      const outcome = await unforgettable(deps, id);
-      if (outcome) return { kind: "account", name, outcome, cleared };
-    }
     for (const { id, name } of now.accounts) {
       const outcome = await forgetAccount(deps, id);
       const gone = outcome.kind === "forgotten" || outcome.kind === "nothing" || (outcome.kind === "failed" && outcome.recordState === "gone");
@@ -103,13 +108,6 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
   } catch (e) {
     return { kind: "failed", error: asHostError(e, "start-over"), cleared };
   }
-}
-
-/** Why Forget would refuse the account now: hidden, or with an import that may still land. */
-async function unforgettable(deps: HostDeps, accountId: string): Promise<ForgetOutcome | undefined> {
-  const account = (await readAccounts(deps.host)).accounts.find(({ id }) => id === accountId);
-  if (!account || account.isArchived || !account.isActive) return { kind: "account-hidden" };
-  return mayStillLand(deps, accountId, await readRecord(deps.host, accountId, deps));
 }
 
 /** Why a listing can't be cleared now: something imported may be left, or something changed. */
@@ -148,7 +146,7 @@ async function clearListings(deps: HostDeps, { archived, listings }: StartOverRe
     onCleared();
     await tidy(host, isin, text);
   }
-  // Confirmed meanwhile by another tab, a listing stays, and it isn't all clear. (What was shown is, even if this can't be read.)
+  // Confirmed meanwhile by another tab, a listing stays, and it says so. (What was shown is clear, even if this can't be read.)
   return (await readSaved(host).catch(() => [])).length > 0 ? "changed" : undefined;
 }
 

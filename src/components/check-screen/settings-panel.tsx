@@ -693,6 +693,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const described = useRef<ReadonlyMap<string, MappingStatus>>(new Map());
   const [describing, setDescribing] = useState(true);
   const [listingsFailed, setListingsFailed] = useState(false);
+  /** How many times Settings has started reading: whatever each finds, what Start over showed is read again. */
+  const [reads, setReads] = useState(0);
   const [sort, setSort] = useState<Sort>({ column: "Ticker", ascending: true });
   const [filters, setFilters] = useState<Filters>({});
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
@@ -809,6 +811,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     refresh.current = controller;
     setStatus(undefined);
     setDescribing(true);
+    setReads((n) => n + 1);
     const { signal } = controller;
     let accountBlock: SettingsAccounts["block"];
     return Promise.all([
@@ -944,7 +947,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
-  const seen = useMemo(() => ({ base, dropId }), [base, dropId]);
+  const seen = useMemo(() => ({ reads, dropId }), [reads, dropId]);
   // For tests only: the status scan is still running. Not aria-busy, which would hold back announcements; a failed mappings read leaves no scan.
   const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;

@@ -228,8 +228,11 @@ export const START_OVER = {
   open: "Start over…",
   reading: "Checking what's left in Wealthfolio…",
   unread: "Couldn't check what's left in Wealthfolio.",
-  ready: "Nothing this add-on imported is left in the accounts Wealthfolio lists.",
-  clears: (listings: number) => `This clears every account's import history in the add-on${listings > 0 ? ` and ${listings === 1 ? "the 1 confirmed listing" : `all ${listings} confirmed listings`}` : ""}. It deletes no account or activity in Wealthfolio.`,
+  // What a screen reader hears of the panel, which says the rest.
+  heardLeft: (names: string) => `These accounts still have activities this add-on imported: ${names}.`,
+  heardArchived: "No activity this add-on imported is left in the accounts it can see. It can't see archived ones, and asks about them.",
+  ready: "No activity this add-on imported is left in Wealthfolio's accounts.",
+  clears: (listings: number) => `This clears the add-on's import history of every account Wealthfolio lists${listings > 0 ? ` and ${listings > 2 ? "all" : "the"} ${plural(listings, "confirmed listing")}` : ""}. It deletes no account or activity in Wealthfolio.`,
   instead: "You don't need this to import again with the same listings: delete the account in Wealthfolio, then add its files again. If only one listing is wrong, change it in the table above.",
   first: "First, in Wealthfolio, delete these accounts, or this add-on's activities in them:",
   linked: "Deleting an activity also deletes any activities linked to it, even in other accounts. Leave alone any group containing an activity you want to keep.",
@@ -243,9 +246,9 @@ export const START_OVER = {
 };
 
 export const START_OVER_OUTCOMES = {
-  done: "Cleared. The add-on has no import history for your accounts, and no confirmed listings, now. Add your files from the account's inception to import again.",
+  done: "Cleared: the import history of the accounts Wealthfolio lists, and the confirmed listings shown. Add your files from the account's inception to import again.",
   stopped: {
-    "activities-remain": "An account has activities from this add-on again, so it stopped. Delete them in Wealthfolio, then press Start over again.",
+    "activities-remain": "An account has activities from this add-on again, so it stopped. Press Start over again before you delete any: it names the account, and what else a deletion takes with it.",
     archived: "The archived accounts changed, so it stopped. Press Start over again to check them.",
     unprovable: "Wealthfolio listed an account the add-on can't read, so it can't show that nothing is left. It stopped.",
     changed: "Something it was about to clear changed meanwhile (perhaps in another tab), so it stopped. Press Start over again to check what's left.",
