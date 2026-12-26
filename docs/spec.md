@@ -866,6 +866,14 @@ without uninstalling it to regain access.
   includes settled cards that have neither an eligible selection nor a Repair action. It follows the current
   drop's cards as results arrive or are ranked again. A typed search can preselect an eligible
   result, and picking one by hand also takes the card out of the count.
+  While the batch runs, one steady line and bar ("Confirming 12 of 31") take the cards' place, so the
+  page doesn't move with each reconciliation. It takes the focus of the button that started it. Stop ends
+  the batch after the listing being confirmed, which is still read back, then reconciled unless its
+  targeted read-back timed out. While that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
+  the read-back keeps its own 30-second deadline. When the batch ends, a screen reader hears how many
+  listings it confirmed. Listing questions still open come back and take the focus the line had; with none, but an
+  answer unsettled, the note with "Refresh" takes it. When the batch answered every listing question, the line
+  stays until the check starts, the next answer, or the questions are read again.
 
 ## 6. Checks
 
@@ -1672,7 +1680,8 @@ delete the add-on activities in the account, finish Forget, and import again fro
    searches or confirms again; only a card's latest search is shown (a failed one clears the card's
    results, leaving its fixed error and the search box); after each read, every open card's results
    are ranked again against the owners storage shows (another card's confirmation can take a listing
-   it preselected), without asking the provider again, and a search or ranking a read lands during
+   it preselected), without asking the provider again (they stay in view meanwhile, with nothing to
+   pick or confirm), and a search or ranking a read lands during
    is ranked again before it shows, so its owner reads never predate the latest read; a card's
    settled results are kept as they settle, not at the next render, so a read landing in the same
    batch as a search's results ranks them again too, and a retired screen's search applies and ranks
@@ -1680,7 +1689,9 @@ delete the add-on activities in the account, finish Forget, and import again fro
    now (and, taken meanwhile, shown taken, with Confirm off); a new search brings its own
    preselection. Every answer is a write that can land and lose its reply, so after each one the
    state is read again and what storage says wins (an answer whose write landed is retired; a
-   question storage reopens is asked again, over the answer just given). If a bulk confirmation’s
+   question storage reopens is asked again, over the answer just given). A card confirmed or repaired
+   on its own stays in place, saying "Saving…", until that read settles, then folds away over 0.2 s,
+   or goes at once where the system asks for less motion. If a bulk confirmation’s
    targeted read-back times out, reconciliation waits for a retry. Until a read succeeds after
    a write, nothing else can be answered (a lost create can't become two accounts), the questions
    can't finish, the answers this screen saw succeed are shown as answered, and a "Refresh"
@@ -1749,7 +1760,8 @@ Step 8's reading of the page:
   A host error while checking shows its fixed text and "Refresh".
 - **First run.** Step 7's questions come between reading the files and checking them. The lookup
   holds the page-wide turn through first-run state reads and local re-ranking of cached results.
-  Cancel stops the lookup, reconciliation, or follow-up check. If the lookup already dispatched a
+  Cancel stops the lookup, reconciliation, or follow-up check. After the first lookup it shows only
+  once a read has taken half a second: beside "Saving…" for a card, or above the questions. If the lookup already dispatched a
   salt write, the turn stays held until the write settles. The page waits up to 30 seconds for a
   targeted read-back after a save.
   A failed initial read, or a failed refresh that
@@ -1830,7 +1842,8 @@ Step 8's reading of the page:
   send no further requests, and the panel discards their late results. Account records already
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
-  the existing refresh after writes. Pressing "Change listing" runs `changeBlock` without the table's
+  the existing refresh after writes. While it does, a listing that hasn't changed keeps the name, BSE scrip
+  note and, on the same asset, price symbols it last showed. Pressing "Change listing" runs `changeBlock` without the table's
   deadline and either shows its reason or opens the first-run listing card. Change, opened from the
   row's menu or its pencil, and Fix, opened from the menu, focus the checking status, then the card's search box; Fix's preview focuses
   its guide. A refusal of the initial opening check or Close returns focus to that row's menu button

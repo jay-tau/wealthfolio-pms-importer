@@ -490,15 +490,11 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   const held = await refused(S01(), "s10 held", undefined, { firstRun: false });
   assert.deepEqual(held.blockers, ["import-pending"]);
   assert.match(held.hold, /About \d+ min \d\d s left/);
-  // The countdown runs: a second later less time is left.
-  const secondsLeft = (text) => {
-    const m = /About (\d+) min (\d\d) s left/.exec(text ?? "");
-    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
-  };
-  const leftAtFirst = secondsLeft(held.hold);
-  await sleep(1_500);
-  const later = secondsLeft(await frame.locator("[data-hold]").textContent());
-  assert.ok(later >= 0 && later < leftAtFirst, `${leftAtFirst} then ${later}`);
+  // The countdown runs: it shows less time within two redraws. (Redrawn each second and rounded up, it can show one second twice.)
+  await frame.waitForFunction((first) => {
+    const seconds = (text) => { const m = /About (\d+) min (\d\d) s left/.exec(text ?? ""); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+    return seconds(document.querySelector("[data-hold]")?.textContent) < seconds(first);
+  }, held.hold, { timeout: 5_000 });
   await h(() => window.harness.advance(10 * 60_000 + 1_000));
   // Shown over before anyone checks again.
   await frame.locator("[data-hold]").getByText("The wait is over: check again.").waitFor({ timeout: 3_000 });
@@ -1961,12 +1957,15 @@ async function firstRunPicking(picks) {
   const act = async () => {
     const createButton = button("Create account");
     if ((await createButton.count()) && (await createButton.isEnabled())) return createButton.click();
-    for (const c of await frame.locator("[data-listing-card]").all()) {
-      if (await c.getByText("Searching…").count()) continue;
-      const text = (await c.textContent()) ?? "";
-      const isin = Object.keys(picks).find((i) => text.includes(i));
+    // The cards that can be answered now, by ISIN and read at one moment: one being saved, or folding
+    // away since, can go at any time, but these stay until they're answered.
+    const open = await frame.locator("[data-listing-card]").evaluateAll((cards) => cards
+      .filter((card) => !card.querySelector('[role="search"] input').disabled && !card.textContent.includes("Searching…"))
+      .map((card) => card.dataset.isin));
+    for (const isin of open) {
+      const c = frame.locator(`[data-listing-card][data-isin="${isin}"]`);
       const confirm = c.getByRole("button", { name: "Confirm this listing" });
-      if (isin === undefined) {
+      if (!picks[isin]) {
         if (await confirm.isEnabled()) return confirm.click();
         continue;
       }
@@ -4747,6 +4746,89 @@ for (const typed of [false, true]) {
     assert.deepEqual(await h(() => window.heldListingSearch.queries), typed ? ["EXIND", "EXIND.NS"] : ["EXIND"]);
   });
 }
+
+test("browser listings: Refresh keeps each name, price symbol and BSE note in view until the new ones are read", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
+      { isin: isin.POW, symbol: "999901", exchangeMic: "XBOM", name: "Example Power" },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", locked: true },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Example Fund", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN);
+  const shown = async () => (await Promise.all(Object.values(ISIN).map((isin) => mappingRow(isin).allInnerTexts()))).map((texts) => texts.join(" ").replace(/\s+/g, " "));
+  const refresh = button("Refresh");
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor();
+  await mappingRow(ISIN.POW).getByText("The current exchange table lists BSE scrip EXPOW for this ISIN.").waitFor();
+  await mappingRow(ISIN.ETF).getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
+  const before = await shown();
+  assert.match(before.join("\n"), /Example Zinc[^]*Example Power[^]*Example Fund/);
+  // First nothing of the new read has come, then all of it but one name.
+  await h((isin) => window.harness.holdCalls("storageGet", `listing-name:${isin}`, "names"), ISIN.IND);
+  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+  await refresh.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+  assert.deepEqual(await shown(), before);
+  await h(() => window.harness.releaseCalls("profiles"));
+  await frame.waitForFunction(() => window.harness.heldCalls("names") > 0);
+  assert.deepEqual(await shown(), before);
+  // Refreshed again before that name came: still nothing blinks.
+  await refresh.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("names") > 1);
+  assert.deepEqual(await shown(), before);
+  // What's read replaces it: a name since removed goes.
+  await h((isin) => window.harness.forgetListingName(isin), ISIN.IND);
+  await h(() => window.harness.releaseCalls("names"));
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor({ state: "detached" });
+  assert.deepEqual((await shown()).slice(1), before.slice(1));
+});
+
+test("browser listings: a name that came before the rest of its read stays through the next Refresh", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.holdCalls("storageGet", `listing-name:${isin.POW}`, "late name");
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "Example Power" },
+    ]);
+  }, ISIN);
+  // EXPOW's name never comes, so this read never finishes.
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor();
+  await h((isin) => window.harness.holdCalls("storageGet", `listing-name:${isin}`, "second read"), ISIN.IND);
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("second read") > 0);
+  assert.equal(await mappingRow(ISIN.IND).getByText("Example Zinc").count(), 1);
+  await h(() => { window.harness.releaseCalls("late name"); window.harness.releaseCalls("second read"); });
+  await mappingRow(ISIN.POW).getByText("Example Power").waitFor();
+});
+
+test("browser listings: a price symbol goes with the asset cleared from its listing, at once", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc", locked: true },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", recorded: true },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Example Fund", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN);
+  const row = mappingRow(ISIN.ETF);
+  await row.getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
+  // The same listing without its asset, and the read of what it shows now held up by another row's.
+  await h((isin) => window.harness.restoreSettingsListing(isin, "EXETF"), ISIN.ETF);
+  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+  await row.getByText("Price symbol EXETF-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
+  assert.equal(await row.getByText("Example Fund").count(), 1, "the listing's own name stays");
+  await h(() => window.harness.releaseCalls("profiles"));
+});
 
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();

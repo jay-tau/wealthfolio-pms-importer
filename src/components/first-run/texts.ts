@@ -27,6 +27,14 @@ export const MANUAL_LISTING_REASON: Record<NonNullable<ListingSuggestions["manua
 export const manualListingCount = (count: number) => count === 1 ? "1 security still needs you to pick a listing"
   : `${count} securities still need you to pick a listing`;
 
+export const SAVING = "Saving…";
+export const CONFIRMING = "Confirming listings";
+export const STOP = "Stop";
+export const STOP_NOW = "Stop now";
+export const STOPPING = "Stopping after this listing…";
+export const confirmingListing = (n: number, total: number) => `Confirming ${n} of ${total}`;
+export const listingsConfirmed = (total: number) => `Confirmed ${total === 1 ? "1 listing" : `${total} listings`}`;
+
 export const CONFIRM_REFUSED: Record<Refusal, string> = {
   imported: "Imported activities may be blocking this change. Close any open card, then press Refresh and use the locked row’s ⋯ → Fix listing… when available.",
   "open-batch": "An import is unfinished, so listings can't be changed until it's finished or released.",

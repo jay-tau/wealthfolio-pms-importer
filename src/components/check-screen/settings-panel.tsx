@@ -678,6 +678,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     signal: AbortSignal;
   }>();
   const [status, setStatus] = useState<Awaited<ReturnType<typeof readMappingStatuses>>>();
+  /** Each listing as last shown with its details: it keeps its name and price symbols while Settings reads them again. */
+  const described = useRef<ReadonlyMap<string, MappingStatus>>(new Map());
+  const [describing, setDescribing] = useState(true);
   const [listingsFailed, setListingsFailed] = useState(false);
   const [sort, setSort] = useState<Sort>({ column: "Ticker", ascending: true });
   const [filters, setFilters] = useState<Filters>({});
@@ -794,6 +797,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const controller = new AbortController();
     refresh.current = controller;
     setStatus(undefined);
+    setDescribing(true);
     const { signal } = controller;
     let accountBlock: SettingsAccounts["block"];
     return Promise.all([
@@ -842,6 +846,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     const abort = () => scan.abort();
     base.signal.addEventListener("abort", abort, { once: true });
     const matched = new Set<string>();
+    setDescribing(true);
     void readWithinDeadline(deps.clock, (signal) => readMappingStatuses(deps.host, base.mappings, base.accounts, signal, (key) => matched.add(key)), scan.signal).then((result) => {
       if (scan.signal.aborted) return;
       setStatus({
@@ -851,7 +856,10 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         })),
         block: base.accountBlock ?? (result ? result.block : "unprovable"),
       });
-      if (!result) return;
+      if (!result) {
+        setDescribing(false);
+        return;
+      }
       return readWithinDeadline(deps.clock, (signal) => {
         const show = (isin: string, details: Partial<MappingStatus>) => {
           if (!signal.aborted) setStatus((current) => current && {
@@ -866,7 +874,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
             if (bseScrip) show(isin, { bseScrip });
           }),
         ]);
-      }, scan.signal);
+      }, scan.signal).then(() => { if (!scan.signal.aborted) setDescribing(false); });
     });
     return () => {
       base.signal.removeEventListener("abort", abort);
@@ -912,7 +920,14 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;
   const plainRows = base?.mappings.map(({ isin, listing }) => ({ isin, listing, locked: listing.assetId !== undefined }));
-  const mappings = sortListings(status?.rows ?? plainRows ?? [], sort);
+  const mappings = sortListings((status?.rows ?? plainRows ?? []).map((row: MappingStatus): MappingStatus => {
+    const before = describing ? described.current.get(row.isin) : undefined;
+    if (!before || !sameListing(before.listing, row.listing)) return row;
+    // Price symbols are the asset's: they go with it when it's cleared from the listing.
+    const prices = before.listing.assetId === row.listing.assetId ? before.prices : undefined;
+    return { ...row, name: row.name ?? before.name, prices: row.prices ?? prices, bseScrip: row.bseScrip ?? before.bseScrip };
+  }), sort);
+  useLayoutEffect(() => { described.current = new Map(mappings.map((row) => [row.isin, row])); });
   const activeFilters = filterColumns(filters);
   const rowVisible = (row: MappingStatus) => matchesFilters(row, filters) || openRows.has(row.isin);
   const visible = mappings.filter(rowVisible);
