@@ -199,8 +199,8 @@ is the exact signed amount and the reason: `+₹0.0034 · brings cash to the PMS
 for a CREDIT, or `−₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026` for a FEE.
 The sign is `+` or U+2212 `−`, the amount is the `Decimal`'s own string without rounding or padding,
 and the date is `DD/MM/YYYY`, as on the check screen. Amounts are sent as positive magnitudes.
-A stored title is never compared or changed, so roundings imported by 0.4 keep the plain title, and
-those imported by 0.3 or earlier keep the title `Rounding`. Imported on 3.14.0, they have no
+A stored title is never compared or changed, so roundings imported by 0.4.0 or 0.4.1 keep the plain title, and
+those imported by 0.3.0 or earlier keep the title `Rounding`. Imported on 3.14.0, they have no
 description, and the list shows their comment. Imported on 3.13 and upgraded, 3.14.0's migration
 copied their comment into the description (`crates/storage-sqlite/migrations/2026-11-29-000001_activity_description`,
 for CSV-sourced rows, which include add-on imports). Either way 3.14.0's import sets a description only
