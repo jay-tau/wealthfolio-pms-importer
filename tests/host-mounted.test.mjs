@@ -2628,7 +2628,7 @@ test("mounted: Stop now ends confirm all while a read hangs", { skip }, async ()
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.equal(await savedListings(p), 1);
   assert.equal(await p.locator("[data-listing-card]").count(), 3);
-  assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings", "none that storage has shown yet");
+  assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings", "no confirmation reconciled yet");
   await p.evaluate(() => window.releaseHung());
   await quiet();
   await p.close();
