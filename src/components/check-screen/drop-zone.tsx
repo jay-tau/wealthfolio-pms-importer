@@ -20,7 +20,7 @@ export function DropZone({ disabled, onFiles }: { disabled: boolean; onFiles: (f
       role="region"
       aria-label="Drop zone"
       aria-disabled={disabled}
-      className={`flex min-h-32 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-6 text-center ${
+      className={`flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-6 text-center ${
         hover && !disabled ? "border-primary bg-muted" : "border-muted-foreground/40"
       }`}
       onDragEnter={(event) => {
@@ -90,7 +90,7 @@ export function ReportChecklist({ drop }: { drop: Drop | undefined }) {
             return (
               <li key={kind}>
                 <p><strong>{name}</strong> · {report.purpose}</p>
-                <ul className="list-disc pl-5">
+                <ul className="list-disc ps-5">
                   {report.settings.map(([setting, value]) => (
                     <li key={setting}><strong>{setting}</strong>: {value}</li>
                   ))}

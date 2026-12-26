@@ -2,7 +2,9 @@
 @source "../../src";
 @source "../../node_modules/@wealthfolio/ui/dist";
 /* The add-on ships no stylesheet: it's styled by the host's (dist/__generated__/addon-sandbox-runtime.css
- * in Wealthfolio's image). These classes in src/ aren't in 3.14.0's, so they do nothing there. */
+ * in Wealthfolio's image), so src/ may use only the classes 3.14.0's has. PMS_HOST_CSS runs the layout
+ * tests on that one. These aren't in it, and src/ once used them: they stay out of this one too, so a
+ * layout that needs one fails here as well. */
 @source not inline("data-disabled:opacity-100");
 @source not inline("max-lg:min-h-7");
 @source not inline("max-lg:min-h-8");

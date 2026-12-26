@@ -104,8 +104,8 @@ Replace `<version>` with the downloaded version in the command for your platform
    Settings blocks listing changes while an import is unfinished. The page shows each stage and how
    long the import has run. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
-   saves the import in the account’s import history. While it waits, the page counts down the time
-   left, and after 30 seconds says that it's taking a while. Large drops are checked off the page's thread: you can cancel the check before adding other files.
+   saves the import in the account’s import history. After 30 seconds of that wait,
+   the page says that it's taking a while. Large drops are checked off the page's thread: you can cancel the check before adding other files.
 6. **If an import doesn't finish**, drop the same files again: it finishes what's missing. If
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over** (a restated period, or an imported activity changed in Wealthfolio): delete the
@@ -117,16 +117,16 @@ Replace `<version>` with the downloaded version in the command for your platform
 
 Under **Settings → Confirmed listings**, the table shows Ticker, Name, Exchange and ISIN. The
 icon before the ticker means **Imported, so locked**, **Can change** or **Check archived accounts**.
-Click the **Can change** pencil, or choose **⋯ → Change listing**, to pick another listing.
-An unfinished import or Forget blocks changes. If a tooltip says **Not checked yet**, either one
-checks the listing directly before the card opens. The **⋯** menu
-also offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
-refusal of the initial opening check returns focus to that row’s **⋯** when it is visible and
-enabled. Otherwise, focus goes to a notice already above the table (including a refusal), the
+Click the **Can change** pencil to pick another listing.
+An unfinished import or Forget blocks changes. If its tooltip says **Not checked yet**, the pencil
+checks the listing directly before the card opens. The other rows have a **⋯** menu instead, which
+offers **Fix listing…** when available. Opening either card moves focus into it; Close or a
+refusal of the initial opening check returns focus to that row’s pencil or **⋯** when it is visible,
+enabled and not about to change. Otherwise, focus goes to a notice already above the table (including a refusal), the
 row’s detail notice if visible and not filtered out, or the Confirmed listings table. A refusal
 when confirming stays on the card; Close still returns focus. A pending focus move is
 cancelled when you focus another control outside that row's **⋯**, card and menu (for example
-its status icon), or leave the add-on. Clicking plain text that leaves focus on the page itself,
+its pencil or lock), or leave the add-on. Clicking plain text that leaves focus on the page itself,
 such as the Settings heading, doesn't cancel it.
 
 Click a heading to sort ascending, descending, then back to ticker order (ISIN breaks ties). The
@@ -165,7 +165,7 @@ If you imported on the wrong listing:
 
 If the guide closes, start **⋯ → Fix listing…** again while the old trades remain. For affected
 accounts marked as having saved PMS history, use **Forget this account…** after deleting their
-imports. Use **⋯ → Change listing** when it becomes available, or open **⋯ → Fix listing…** again to review archived
+imports. Use the row’s pencil when it has one, or open **⋯ → Fix listing…** again to review archived
 accounts. Resolve any unfinished import before changing the listing. If finishing or releasing it
 fails after you delete the add-on's activities, use **Forget this account…** after any required wait.
 

@@ -746,10 +746,9 @@ function observeSpellingRelease() {
     if (spelling.seen) spelling.pending = true;
   }
   if (spelling.pending && !refused) {
-    const item = document.querySelector(`[data-change-listing][aria-label="Change listing for ${IND}"]`);
     const trigger = document.querySelector(`[data-mapping="${IND}"] [data-change-available]`);
     const card = document.querySelector(`[data-mapping-detail="${IND}"] [data-listing-card]`);
-    if ((item && item.getAttribute("aria-disabled") !== "true") || trigger || (card && settings?.getAttribute("aria-busy") !== "true")) spelling.pending = false;
+    if (trigger || (card && settings?.getAttribute("aria-busy") !== "true")) spelling.pending = false;
   }
 }
 
@@ -761,7 +760,7 @@ new MutationObserver(() => {
   observeSpellingRelease();
 }).observe(document, {
   subtree: true, childList: true, attributes: true,
-  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "data-settings-scanning", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-listing", "data-change-available", "data-listing-card"],
+  attributeFilter: ["data-stage", "data-outcome", "data-error", "data-settings-release", "data-settings-scanning", "aria-label", "aria-busy", "aria-disabled", "data-mapping", "data-mapping-detail", "data-change-available", "data-listing-card"],
 });
 const withStages = Object.assign(harness, {
   /** The stages seen since the last call. */

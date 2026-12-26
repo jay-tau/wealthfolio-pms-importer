@@ -7,7 +7,7 @@ import { EXPORT_REPORTS } from "../src/components/check-screen/export-settings.t
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemReport } from "../src/core/index.ts";
-import { type Evaluation, type ForgetOutcome, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
+import { type Evaluation, type ForgetOutcome, HOLDINGS_TIMEOUT_MS, IMPORT_SETTLED_MS, type ReleaseOutcome, HostError, evaluateDrop, importDrop } from "../src/host/index.ts";
 import { problem, readDrop } from "../src/wealthspectrum/index.ts";
 import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
@@ -218,8 +218,10 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
   for (const [o, want] of release) assert.equal(releaseText(o), want);
   assert.equal(FORGET_OUTCOMES.activitiesRemain(1), "The account still has 1 activity from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.");
   // Every fixed text: no figure with a decimal point, no ISIN, no client code.
+  // The wait's limit is in words on the page: the protocol's own.
+  assert.ok(IMPORT_STAGES.wait.startsWith(`Waiting up to ${HOLDINGS_TIMEOUT_MS / 60_000} minutes `));
   const fixed = [...Object.values(CHECK_HINTS), ...Object.values(FINDING_HINTS), ...Object.values(IMPORT_STAGES), ...Object.values(STATUS_LABELS),
-    ...Object.values(TEXT).filter((t): t is string => typeof t === "string")];
+    ...Object.values(TEXT).filter((t) => typeof t !== "function").flat().filter((t): t is string => typeof t === "string")];
   for (const t of fixed) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t!), t);
 });
 

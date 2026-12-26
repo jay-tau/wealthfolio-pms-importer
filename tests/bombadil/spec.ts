@@ -48,12 +48,10 @@ const releasePending = extract((s) => (s.window as unknown as { harness: { spell
 const releaseDue = extract((s) => (s.window as unknown as { harness: { spellingReleaseDue(): boolean } }).harness.spellingReleaseDue());
 const imported = extract((s) => s.document.querySelector('[data-outcome="imported"]') !== null);
 const spellingIsin = "INE000X01014";
-/** The menu is portalled; its trigger exposes availability when closed, and an open card is usable after the refusal. */
+/** The pencil says when it can be used, and an open card is usable after the refusal. */
 const changeOffered = extract((s) => {
   if (s.document.querySelector('[data-outcome="failed"][data-error="listing-spelling"]')) return false;
-  const item = s.document.querySelector(`[data-change-listing][aria-label="Change listing for ${spellingIsin}"]`);
-  return (item !== null && item.getAttribute("aria-disabled") !== "true")
-    || s.document.querySelector(`[data-mapping="${spellingIsin}"] [data-change-available]`) !== null
+  return s.document.querySelector(`[data-mapping="${spellingIsin}"] [data-change-available]`) !== null
     || (s.document.querySelector('section[aria-label="Settings"]')?.getAttribute("aria-busy") !== "true"
       && s.document.querySelector(`[data-mapping-detail="${spellingIsin}"] [data-listing-card]`) !== null);
 });
