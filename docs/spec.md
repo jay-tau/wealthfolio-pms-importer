@@ -640,8 +640,8 @@ without uninstalling it to regain access.
   when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
   eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
   or missing row leaves manual NSE selection. If no confirmable exact table-symbol and venue match is found, search
-  the ISIN, provider symbols and printed name. An exact match of unknown kind ends discovery but
-  still requires a manual pick.
+  the ISIN, provider symbols and printed name. An exact match of unknown kind ends discovery. It
+  still requires a manual pick, unless it's an asset Wealthfolio already has under the printed name (below).
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
@@ -849,7 +849,10 @@ without uninstalling it to regain access.
   Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse new selections of symbols assigned to another ISIN and leave
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
-  share. Existing assets of unknown kind require explicit confirmation.
+  share. A result for an asset Wealthfolio already has carries no provider kind. It can match without one, since the table
+  gives that ticker to this ISIN alone, if it's the only asset on that ticker, its own name (not the ticker Wealthfolio gives for one that has none) agrees,
+  it's priced by the market, the add-on accepts its ID, and Wealthfolio wouldn't respell it. What's confirmed is the listing, an exchange and a ticker, not that
+  asset: the import resolves the asset on it, and checks it (above). A name is a label the user can edit; it decides only what's preselected.
 - If a card has an eligible result and no preselection, it says why the add-on left it unselected
   and what to check before confirming a listing. An unavailable table, a missing row, several matches,
   conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
@@ -1595,6 +1598,34 @@ because the mapping no longer names it. Run Fix listing in one tab. A write from
 can still land after the last check (§7.2). If a late cleanup removes a re-confirmed listing's
 owner key, confirm that listing again. If a late Forget write replaces newer import history,
 delete the add-on activities in the account, finish Forget, and import again from inception.
+
+### Start over
+
+**Start over…**, at the end of Settings, clears what the add-on has saved for imports: the history of every account
+Wealthfolio lists, as Forget does it, then every confirmed listing. It deletes no account and no activity, and keeps the
+salt and each client's account choice (asked again by itself once that account is gone). A deleted account's own record
+can't be found, and stays in storage unread: no account gets its ID again. The action shows while there's a history or a
+listing to clear, or listings that can't be read.
+
+It first reads what's left, and writes nothing. While an account Wealthfolio lists has add-on activities, it names
+each with how many, to delete in Wealthfolio, warns about linked activities as Fix listing does, and offers only
+**Check again**. Archived accounts' activities can't be seen: the user confirms that none holds an activity the add-on
+imported (a deposit or a charge as much as a trade), or unarchives it and checks again. An account entry the add-on
+can't read stops it, even one whose ID it could never import into: an activity can have been moved there. What it says
+is read again whenever Settings reads its lists again or another drop is shown, and an answer goes with the reading it was given to.
+
+**Clear everything** takes the page's write turn and reads all of that again: no add-on activity left, and the archived accounts and the listings the
+ones shown. Every account with a record must also be one Forget wouldn't refuse at once: active, not
+archived, and, asked right before its activities are read, with no import that may still land. The accounts and their records are read once more at the end and must be the same.
+Only then does it forget the first. On the listings' queue it then deletes each `isin:` mapping it showed, one
+at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means
+another tab began an import), their activities, none the add-on's, the accounts again, then the index, still naming the ISIN, and the mapping re-read, still
+the same text. A mapping the add-on can't read is cleared the same way. Then go the listing's name and owner keys, each while it still names that ISIN and the
+mapping is still gone; one that can't be deleted stays, unread (§5). The index keeps its ISINs: one without a mapping
+isn't listed, and another tab may be confirming it. An interruption at any call leaves nothing to repair, and pressing
+Start over again clears the rest. A delete whose reply is lost counts if the key is gone. The outcome says what stopped it; a listing another tab
+confirmed meanwhile stays, and stops it. Once it's done, the page's files go too, as Clear
+all does: they were checked against what's gone.
 
 ## 8. User flow and check screen
 

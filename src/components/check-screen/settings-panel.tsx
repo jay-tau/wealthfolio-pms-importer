@@ -8,14 +8,15 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
 import { Badge, Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
 import { ChevronDown, Info, Lock, MoreHorizontal, Pencil, TriangleAlert } from "lucide-react";
-import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
+  type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StartOverOutcome, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
   listMappings, listingOwnerKey, readListing, readMappingDetails, readMappingStatuses, readRecord, readSettingsAccounts, releaseBatch, sameListing, searchListings, serializeListing, suggestListings,
 } from "../../host/index.ts";
 import { ListingCard, type ListingPick } from "../first-run/listing-card.tsx";
 import { COLUMNS, STATUSES, STATUS_ORDER, type Column, type FilterColumn, type Filters, type Sort, cycleSort, filterChip, filterLabel, filterSelection, listingStatus, listingValue, listingValues, matchesFilters, setFilter, sortListings, toggleFilter, toggleFilterAll } from "./listing-table-state.ts";
 import { RELEASE_OUTCOMES, TEXT, plural } from "./texts.ts";
+import { StartOver } from "./start-over.tsx";
 import { changeBlockText, changeText, forgetText, releaseText } from "./view.ts";
 
 interface Row {
@@ -677,7 +678,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
    * Claims the page's write turn before an action writes (true when granted: no import is running),
    * and gives it back after: Settings' writes and Import never overlap.
    */
-  onBusy: (busy: boolean, listingChanged?: boolean) => boolean;
+  onBusy: (busy: boolean, listingChanged?: boolean, startedOver?: boolean) => boolean;
   /** Something here changed what's stored (a release, a Forget, a listing): the page checks its drop again. */
 }) {
   const [rows, setRows] = useState<Row[] | null | undefined>(undefined);
@@ -692,6 +693,8 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const described = useRef<ReadonlyMap<string, MappingStatus>>(new Map());
   const [describing, setDescribing] = useState(true);
   const [listingsFailed, setListingsFailed] = useState(false);
+  /** How many times Settings has started reading: whatever each finds, what Start over showed is read again. */
+  const [reads, setReads] = useState(0);
   const [sort, setSort] = useState<Sort>({ column: "Ticker", ascending: true });
   const [filters, setFilters] = useState<Filters>({});
   const [openRows, setOpenRows] = useState<Set<string>>(new Set());
@@ -808,6 +811,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     refresh.current = controller;
     setStatus(undefined);
     setDescribing(true);
+    setReads((n) => n + 1);
     const { signal } = controller;
     let accountBlock: SettingsAccounts["block"];
     return Promise.all([
@@ -915,6 +919,23 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
       }
     }
   };
+  /** Start over's turn. Once done, the page starts again too: its files were checked against what's gone. */
+  const startOverTurn = async (clear: () => Promise<StartOverOutcome>) => {
+    if (busy || !onBusy(true)) return undefined;
+    setConfirmation(undefined);
+    setOutcome(undefined);
+    setBusy(true);
+    let outcome: StartOverOutcome | undefined;
+    try {
+      outcome = await clear();
+      // What a changed listing still asked for (re-importing an account) is part of starting over now.
+      if (outcome.kind === "done") setFixNotices({});
+      return outcome;
+    } finally {
+      setBusy(false);
+      onBusy(false, true, outcome?.kind === "done");
+    }
+  };
   /** A listing change's turn: the page's first, then the panel's own busy state. */
   const changeTurn = (b: boolean, listingChanged?: boolean) => {
     if (b && !onBusy(true)) return false;
@@ -926,6 +947,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
 
   const visibleConfirmation = listingRechecking && confirmation?.ok ? undefined : confirmation;
   const off = disabled || busy || changing;
+  const seen = useMemo(() => ({ reads, dropId }), [reads, dropId]);
   // For tests only: the status scan is still running. Not aria-busy, which would hold back announcements; a failed mappings read leaves no scan.
   const statusReading = !listingsFailed && Boolean(base?.mappings.length) && status === undefined;
   const accountsFailed = rows === null || accountReadBackFailed;
@@ -1118,6 +1140,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         })}
       </div>}
       {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
+      <StartOver deps={deps} off={off} saved={Boolean(rows?.length || base?.mappings.length || listingsFailed)} seen={seen} run={startOverTurn} />
     </section>
   );
 }

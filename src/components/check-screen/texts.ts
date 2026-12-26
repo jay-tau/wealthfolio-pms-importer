@@ -222,6 +222,41 @@ export const FORGET_OUTCOMES = {
   failed: "Forget didn't finish: press Forget this account again.",
 };
 
+export const START_OVER = {
+  title: "Start over",
+  about: "Clears the add-on's import history and confirmed listings, to import again from the beginning.",
+  open: "Start over…",
+  reading: "Checking what's left in Wealthfolio…",
+  unread: "Couldn't check what's left in Wealthfolio.",
+  // What a screen reader hears of the panel, which says the rest.
+  heardLeft: (names: string) => `These accounts still have activities this add-on imported: ${names}.`,
+  heardArchived: "No activity this add-on imported is left in the accounts it can see. It can't see archived ones, and asks about them.",
+  ready: "No activity this add-on imported is left in Wealthfolio's accounts.",
+  clears: (listings: number) => `This clears the add-on's import history of every account Wealthfolio lists${listings > 0 ? ` and ${listings > 2 ? "all" : "the"} ${plural(listings, "confirmed listing")}` : ""}. It deletes no account or activity in Wealthfolio.`,
+  instead: "You don't need this to import again with the same listings: delete the account in Wealthfolio, then add its files again. If only one listing is wrong, change it in the table above.",
+  first: "First, in Wealthfolio, delete these accounts, or this add-on's activities in them:",
+  linked: "Deleting an activity also deletes any activities linked to it, even in other accounts. Leave alone any group containing an activity you want to keep.",
+  then: "Deleting an account deletes everything in it. When that's done, choose Check again.",
+  archivedTitle: "Archived accounts",
+  archived: "The add-on can't see activities in archived accounts. Unarchive any that holds activities this add-on imported (trades, deposits, dividends, charges), then choose Check again.",
+  archivedNone: "None of these archived accounts holds an activity this add-on imported",
+  clear: "Clear everything",
+  again: "Check again",
+  close: "Close",
+};
+
+export const START_OVER_OUTCOMES = {
+  done: "Cleared: the import history of the accounts Wealthfolio lists, and the confirmed listings shown. Add your files from the account's inception to import again.",
+  stopped: {
+    "activities-remain": "An account has activities from this add-on again, so it stopped. Press Start over again before you delete any: it names the account, and what else a deletion takes with it.",
+    archived: "The archived accounts changed, so it stopped. Press Start over again to check them.",
+    unprovable: "Wealthfolio listed an account the add-on can't read, so it can't show that nothing is left. It stopped.",
+    changed: "Something it was about to clear changed meanwhile (perhaps in another tab), so it stopped. Press Start over again to check what's left.",
+  },
+  account: (name: string, why: string) => `${name}: ${why}`,
+  again: "Press Start over again to finish.",
+};
+
 export const RELEASE_OUTCOMES = {
   released: "Released: the unfinished import is cleared.",
   nothing: "There's no unfinished import to release.",

@@ -548,10 +548,18 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         dropId={shownId}
         isCurrent={() => shown.current.id === shownId}
         canOpen={() => shown.current.id === shownId && !job.current && !writing.current}
-        onBusy={(b, listingChanged) => {
+        onBusy={(b, listingChanged, startedOver) => {
           if (b && (shown.current.id !== shownId || !claimTurn("settings"))) return false;
           if (b) setSettingsBusy(true);
           else if (writing.current === "settings") {
+            if (startedOver) {
+              // The files shown were for what's now cleared: they go, as Clear all does.
+              void finishTurn(shownId, { refresh: true }).finally(() => {
+                setSettingsBusy(false);
+                if (shown.current.id === shownId) clearFiles();
+              });
+              return true;
+            }
             const reconcile = Boolean(statement && !periodReport && shown.current.accountId === undefined);
             void finishTurn(shownId, { reconcile, refresh: true, recheck: !reconcile && !periodReport, listingChanged }).finally(() => setSettingsBusy(false));
           }

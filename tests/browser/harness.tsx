@@ -393,6 +393,21 @@ const harness = {
   setAccountArchived(accountId: string, archived: boolean) {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
+  enrichAssets: () => host.enrichAssets(),
+  /** The nth mapping deleted from now isn't: the call fails first. */
+  failNthDelete(nth: number) {
+    let n = 0;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageDelete" && phase === "before" && String(args[0]).startsWith("isin:") && ++n === nth) throw new Error("unreachable");
+    });
+  },
+  /** A mapping in a form the add-on never writes. */
+  breakListing: (isin: string) => void host.storage.set(listingKey(isin), "{}"),
+  /** The user deletes an account in Wealthfolio, and everything in it. */
+  deleteAccount(accountId: string) {
+    host.accounts = host.accounts.filter((account) => account.id !== accountId);
+    host.rows = host.rows.filter((row) => row.accountId !== accountId);
+  },
   deleteImportedRows(accountId: string, count?: number) {
     const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));
     host.rows = host.rows.filter(({ id }) => !ids.has(id));
