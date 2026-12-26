@@ -222,6 +222,36 @@ export const FORGET_OUTCOMES = {
   failed: "Forget didn't finish: press Forget this account again.",
 };
 
+export const START_OVER = {
+  title: "Start over",
+  about: "Clears the add-on's import history and confirmed listings, to import again from the beginning.",
+  open: "Start over…",
+  reading: "Checking what's left in Wealthfolio…",
+  unread: "Couldn't check what's left in Wealthfolio.",
+  clears: (listings: number) => `This clears every account's import history in the add-on${listings > 0 ? ` and ${listings === 1 ? "the 1 confirmed listing" : `all ${listings} confirmed listings`}` : ""}. It deletes no account or activity in Wealthfolio.`,
+  instead: "You don't need this to import again with the same listings: delete the account in Wealthfolio, then add its files again. If only one listing is wrong, change it in the table above.",
+  first: "First, in Wealthfolio, delete these accounts, or this add-on's activities in them:",
+  then: "Deleting an account deletes everything in it. When that's done, choose Check again.",
+  archivedTitle: "Archived accounts",
+  archived: "The add-on can't see activities in archived accounts. Unarchive any that holds PMS trades, then choose Check again.",
+  archivedNone: "None of these archived accounts holds PMS trades",
+  clear: "Clear everything",
+  again: "Check again",
+  close: "Close",
+};
+
+export const START_OVER_OUTCOMES = {
+  done: "Cleared. The add-on has no import history or confirmed listings now. Add your files from the account's inception to import again.",
+  stopped: {
+    "activities-remain": "An account has activities from this add-on again, so it stopped. Delete them in Wealthfolio, then press Start over again.",
+    archived: "The archived accounts changed, so it stopped. Press Start over again to check them.",
+    unprovable: "Wealthfolio listed an account the add-on can't read, so it can't show that nothing is left. It stopped.",
+    changed: "Something changed in Wealthfolio while it ran (perhaps in another tab), so it stopped. Press Start over again to finish.",
+  },
+  account: (name: string, why: string) => `${name}: ${why}`,
+  again: "Press Start over again to finish.",
+};
+
 export const RELEASE_OUTCOMES = {
   released: "Released: the unfinished import is cleared.",
   nothing: "There's no unfinished import to release.",

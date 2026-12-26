@@ -31,7 +31,7 @@ import { type CallName, type FakeHost, type FakeRandom, fakeClock } from "../../
 import {
   type Evaluation, IMPORT_SETTLED_MS, INDEX_KEY, KeyedQueue, assetOwnerKey, chooseAccount, clearDeletedAsset, clientKey, confirmListing, createAccount, evaluateDrop,
   type StoredListing, firstRunState, forgetAccount, importDrop, listingKey, listingNameKey, listingOwnerKey, normaliseActivities, rankResults, readListing, releaseBatch,
-  serializeListing, suggestListings,
+  serializeListing, startOver, suggestListings,
 } from "../../src/host/index.ts";
 import { probe } from "../../src/host/probe.ts";
 import { ETF, IND, POW, TEX, TZ, type World, answerFirstRun, restart, statementOf, world } from "../support/host-world.ts";
@@ -95,6 +95,8 @@ interface Op {
    * change to that key after it is a later write over the operation's own, not a stale read.
    */
   published?(t: Targets): string;
+  /** The deletes after which only keys nothing believes are tidied away: only the index they're listed in still matters. */
+  done?(key: string): boolean;
 }
 
 /** A copy of a context's world, as it is now: the host, the randomness, a clock at the same time, a forked session. */
@@ -270,6 +272,32 @@ const OPS: Op[] = [
       return o.kind === "forgotten";
     },
     residual: none,
+  },
+  {
+    name: "start over",
+    setup: async () => {
+      const c = await afterS01();
+      c.w.host.rows = c.w.host.rows.filter((r) => r.accountId !== c.accountId);
+      return c;
+    },
+    targets: (c) => ({
+      account: c.accountId, isin: IND, listing: listingOfIsin(c.w.host, IND), asset: mappingOf(c.w.host, IND)?.assetId, other: POW,
+      committed: committedKey(c.w.host, c.accountId),
+    }),
+    run: async (c) => (await startOver(c.w.deps, [])).kind === "done",
+    fresh: async (c) => {
+      const r = restart(c.w);
+      let o = await startOver(r.deps, []);
+      if (o.kind === "account" && o.outcome.kind === "import-pending") {
+        r.clock.advance(IMPORT_SETTLED_MS);
+        o = await startOver(r.deps, []);
+      }
+      return o.kind === "done";
+    },
+    published: (t) => listingKey(t.isin!),
+    done: (key) => key.startsWith(listingKey("")),
+    // A cleared listing's owner keys and name go after it: nothing believes them once it's gone.
+    residual: (key, _before, after) => after === undefined && /^(listing|asset|listing-name):/.test(key),
   },
   {
     name: "release",
@@ -661,9 +689,11 @@ async function cleanRun(op: Op, base: Ctx): Promise<Clean> {
 
 /** Whether a change before call `k` comes after the operation published its result to the very key it changes. */
 function later(op: Op, clean: Clean, k: number, change: (typeof CHANGES)[number]): boolean {
+  const last = op.done ? clean.calls.map((call) => call.name === "storageDelete" && op.done!(String(call.args[0]))).lastIndexOf(true) : -1;
+  if (last >= 0 && k > last + 1 && !change.reads({ name: "storageGet", args: [INDEX_KEY] }, clean.targets)) return true;
   const key = op.published?.(clean.targets);
   if (key === undefined || change.key?.(clean.targets) !== key) return false;
-  return clean.calls.slice(0, k - 1).some((call) => call.name === "storageSet" && call.args[0] === key);
+  return clean.calls.slice(0, k - 1).some((call) => (call.name === "storageSet" || call.name === "storageDelete") && call.args[0] === key);
 }
 
 /** Whether a change before call `k` is in a group's gap: the group read what it changes, before it, and neither reads it again nor has written yet. */

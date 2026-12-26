@@ -397,7 +397,7 @@ export function supportedKind(r: SearchResult): "share" | "fund" | undefined {
 /**
  * A search result's class, from the provider's quote type (supportedKind). A result for an existing
  * asset carries that asset's stored type instead (3.14.0 stores an ETF as EQUITY and drops the
- * provider's result for it), so it's unknown, and can be confirmed only explicitly.
+ * provider's result for it), so it's unknown.
  */
 export function resultClass(r: SearchResult): SecurityClass {
   if (isExistingResult(r)) return "unknown";
@@ -579,16 +579,19 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
         return tidy(left) && tidy(right) && !sameIdentityField(field, left, right);
       }))));
   const match = matches[0];
-  const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
+  // A security Wealthfolio already has says nothing of its kind (resultClass). The exchange table gives
+  // this ticker to this ISIN alone, and the name agrees, so there it needn't.
+  const sure = ({ kind, result }: ListingOption) => kind === "fits" || (kind === "unknown" && isExistingResult(result));
+  const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && sure(match)
     ? ordered.indexOf(match) : -1;
   const eligibleExact = exactTickers.filter((o) => o.blocked.length === 0);
   const manualReason: ListingSuggestions["manualReason"] = pre >= 0 || !ordered.some((o) => o.blocked.length === 0) ? undefined
     : !loaded ? "table-unavailable"
     : !nse && !bse ? "no-table-row"
     : eligibleExact.length === 0 ? "different-ticker"
-    : !eligibleExact.some((o) => o.kind === "fits") ? "unverified-kind"
+    : !eligibleExact.some(sure) ? "unverified-kind"
     : conflict ? "conflicting-results"
-    : matches.some((o) => o.blocked.length === 0 && o.kind === "fits") ? "several-matches"
+    : matches.some((o) => o.blocked.length === 0 && sure(o)) ? "several-matches"
     : "different-name";
   const tableDate = exchangeDates.get(table);
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), ...(manualReason ? { manualReason } : {}), searched: true };
@@ -681,9 +684,9 @@ export type ChangeBlock =
 /** Tidy identity text: non-empty, no surrounding whitespace. An empty or blank symbol establishes nothing. */
 const identity = (v: unknown): v is string => tidy(v);
 
-const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
+export const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
 
-function accountsChanged(before: readonly HostAccount[], scanned: ReadonlySet<string>, after: AccountList): boolean {
+export function accountsChanged(before: readonly HostAccount[], scanned: ReadonlySet<string>, after: AccountList): boolean {
   const listed = new Set(before.map((account) => account.id));
   return unreadableAccounts(after) || before.length !== after.accounts.length
     || after.accounts.some(({ id, isArchived }) => !listed.has(id) || (scanned.has(id) ? isArchived : !isArchived));

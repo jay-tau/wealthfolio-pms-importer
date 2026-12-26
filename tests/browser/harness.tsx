@@ -393,6 +393,12 @@ const harness = {
   setAccountArchived(accountId: string, archived: boolean) {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
+  enrichAssets: () => host.enrichAssets(),
+  /** The user deletes an account in Wealthfolio, and everything in it. */
+  deleteAccount(accountId: string) {
+    host.accounts = host.accounts.filter((account) => account.id !== accountId);
+    host.rows = host.rows.filter((row) => row.accountId !== accountId);
+  },
   deleteImportedRows(accountId: string, count?: number) {
     const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));
     host.rows = host.rows.filter(({ id }) => !ids.has(id));

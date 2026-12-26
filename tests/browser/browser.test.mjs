@@ -1864,6 +1864,7 @@ test("browser listings: a Change result stays visible when its new ticker no lon
   assert.equal(await settings.getByText(/Listing changed\./).count(), 1);
 });
 
+const startOverPanel = () => frame.getByRole("alertdialog", { name: "Start over", exact: true });
 test("browser listings: visual panel in Chromium", { skip: skip || !process.env.PMS_SETTINGS_SHOTS }, async () => {
   const dir = process.env.PMS_SETTINGS_SHOTS;
   mkdirSync(dir, { recursive: true });
@@ -1926,6 +1927,10 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await actionItem(ISIN.POW).waitFor();
     await tab.screenshot({ path: `${dir}/settings-menu-normal-light.png`, animations: "disabled" });
     await rowActions(ISIN.POW).click();
+    await button("Start over…").click();
+    await startOverPanel().getByRole("button", { name: "Check again" }).waitFor();
+    await frame.locator("[data-start-over]").screenshot({ path: `${dir}/start-over-normal-light.png`, animations: "disabled" });
+    await startOverPanel().getByRole("button", { name: "Close", exact: true }).click();
     await tab.setViewportSize({ width: 320, height: 760 });
     await region.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
     await rowActions(ISIN.POW).click();
@@ -4987,6 +4992,86 @@ test("browser listings: a mapping owned by another security explains individual 
   assert.equal(await button("Confirm all matched").count(), 0);
   assert.equal(await frame.getByRole("button", { name: /^Repair / }).count(), 0);
   await frame.getByText(/The saved listing belongs to another security/).waitFor();
+});
+
+const confirmedIsins = () => h((isins) => isins.filter((isin) => window.harness.mapping(isin)), Object.values(ISIN));
+
+test("browser listings: Start over names what to delete first, then clears everything and starts the page again", { skip }, async () => {
+  await reset();
+  assert.equal(await button("Start over…").count(), 0, "nothing is saved yet");
+  const { accountId } = await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await check(S01(), "start over: the files still shown", { firstRun: false });
+  await button("Start over…").press("Enter");
+  await startOverPanel().getByText("PMS · 20 imported activities", { exact: true }).waitFor();
+  assert.equal(await startOverPanel().evaluate((panel) => panel === document.activeElement), true);
+  assert.equal(await startOverPanel().getByText(/all 3 confirmed listings\. It deletes no account or activity in Wealthfolio\.$/).count(), 1);
+  assert.equal(await button("Clear everything").count(), 0, "not while activities are left");
+  await startOverPanel().getByRole("button", { name: "Close", exact: true }).press("Enter");
+  assert.equal(await button("Start over…").evaluate((element) => element === document.activeElement), true);
+
+  await button("Start over…").click();
+  await h((id) => window.harness.deleteAccount(id), accountId);
+  const before = await h(() => window.harness.snapshot());
+  await startOverPanel().getByRole("button", { name: "Check again" }).click();
+  await button("Clear everything").waitFor();
+  assert.equal(await h(() => window.harness.snapshot()), before, "looking changes nothing");
+  await button("Clear everything").click();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByRole("status").getByText(/^Cleared\./).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.deepEqual(await confirmedIsins(), []);
+  await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
+  assert.equal(await frame.locator("[data-verdict]").count(), 0);
+  assert.equal(await button("Start over…").count(), 0, "nothing is left to clear");
+
+  // The same files are a first import again: every listing is asked, matched to the asset Wealthfolio kept, and the notice goes once something is saved.
+  await h(() => window.harness.enrichAssets());
+  await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal((await confirmedIsins()).length, 3);
+  assert.equal(await settings.getByText(/^Cleared\./).count(), 0);
+});
+
+test("browser listings: Start over waits for an answer about archived accounts, and stops when something is imported meanwhile", { skip }, async () => {
+  await reset();
+  const { accountId } = await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h((id) => {
+    window.harness.deleteAccount(id);
+    window.harness.addArchivedAccount("Example Archive");
+  }, accountId);
+  await button("Start over…").click();
+  const clear = button("Clear everything");
+  await startOverPanel().getByRole("group", { name: "Archived accounts" }).getByText("Example Archive", { exact: true }).waitFor();
+  assert.equal(await clear.isDisabled(), true);
+  await startOverPanel().getByRole("checkbox", { name: "None of these archived accounts holds PMS trades" }).check();
+  await h(() => window.harness.addArchivedAccount("Example Second Archive"));
+  await clear.click();
+  const settings = frame.getByRole("region", { name: "Settings" });
+  await settings.getByRole("alert").getByText("The archived accounts changed, so it stopped. Press Start over again to check them.", { exact: true }).waitFor();
+  assert.equal((await confirmedIsins()).length, 3);
+
+  // Asked again, the new list needs its own answer.
+  await button("Start over…").click();
+  await startOverPanel().getByText("Example Second Archive", { exact: true }).waitFor();
+  assert.equal(await clear.isDisabled(), true);
+  await startOverPanel().getByRole("checkbox").check();
+  await clear.click();
+  await settings.getByRole("status").getByText(/^Cleared\./).waitFor();
+  assert.deepEqual(await confirmedIsins(), []);
+});
+
+test("browser listings: Start over says when it can't check what's left, and can check again", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h(() => window.harness.failNext("listAccounts"));
+  await button("Start over…").click();
+  await startOverPanel().getByRole("alert").getByText("Couldn't check what's left in Wealthfolio.", { exact: true }).waitFor();
+  assert.equal(await button("Clear everything").count(), 0);
+  await startOverPanel().getByRole("button", { name: "Check again" }).click();
+  await startOverPanel().getByText("PMS · 20 imported activities", { exact: true }).waitFor();
 });
 
 // Last, and in every part: each filtered run (package.json's test:browser:*) checks itself, whatever tests it was dealt.

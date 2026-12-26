@@ -849,7 +849,8 @@ without uninstalling it to regain access.
   Conflicting identities for the same provider ticker or asset leave the card unselected. Refuse new selections of symbols assigned to another ISIN and leave
   ambiguous share classes for explicit review. Preselection requires a verified kind. An INF
   security listed as an ETF or named with ETF or BEES can match a provider result labeled as a
-  share. Existing assets of unknown kind require explicit confirmation.
+  share. A result for an asset Wealthfolio already has carries no provider kind: it can match without one, since the table
+  gives that ticker to this ISIN alone and the name agrees.
 - If a card has an eligible result and no preselection, it says why the add-on left it unselected
   and what to check before confirming a listing. An unavailable table, a missing row, several matches,
   conflicting results, or a ticker, name or kind the add-on couldn't verify each has its own text.
@@ -1595,6 +1596,29 @@ because the mapping no longer names it. Run Fix listing in one tab. A write from
 can still land after the last check (§7.2). If a late cleanup removes a re-confirmed listing's
 owner key, confirm that listing again. If a late Forget write replaces newer import history,
 delete the add-on activities in the account, finish Forget, and import again from inception.
+
+### Start over
+
+**Start over…**, at the end of Settings, clears what the add-on has saved for imports: every account's history, as
+Forget does it, then every confirmed listing. It deletes no account and no activity, and keeps the salt and each client's
+account choice (asked again by itself once that account is gone). It shows while there's a history or a
+listing to clear.
+
+It first reads what's left, and writes nothing. While an account Wealthfolio lists has add-on activities, it names
+each with how many, to delete in Wealthfolio, and offers only **Check again**. Archived accounts' activities
+can't be seen (as Fix listing has it): the user confirms that none holds PMS trades, or unarchives it and checks again. An
+account with a saved history that's archived or inactive has to be made visible, as for Forget. An account
+entry the add-on can't read stops it.
+
+**Clear everything** takes the page's write turn and reads all of that again; the archived accounts must be the ones
+answered for. It forgets each account that has a record, then, on the listings' queue, deletes each `isin:` mapping the index names, one
+at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means
+another tab began an import), their activities, none the add-on's, the accounts again, then the mapping re-read, still
+the same text. A mapping the add-on can't read is cleared the same way. Then go the listing's name and owner keys, each while it still names that ISIN and the
+mapping is still gone, and last the cleared ISINs' index entries. Nothing believes an owner key, a name
+or an index entry without its mapping (§5), so an interruption at any call leaves nothing to repair, and pressing Start
+over again clears the rest. The outcome says what stopped it. Once it's done, the page's files go too, as Clear
+all does: they were checked against what's gone.
 
 ## 8. User flow and check screen
 
