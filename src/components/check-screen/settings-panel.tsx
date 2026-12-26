@@ -572,9 +572,10 @@ function MappingRow({ deps, row, block, blocked, notChecked, off, hidden, filter
               )}
               {phase === "open" && !preview && (
                 <div className="flex flex-col gap-2">
-                  {steps === "archived" && <p className="text-sm">{TEXT.changeArchived}</p>}
-                  {steps === "imported" && (
-                    <div className="flex flex-col gap-1 text-sm">
+                  {steps === "archived" && <p className="pt-2 text-sm">{TEXT.changeArchived}</p>}
+                  {/* An archived account to review is found first, whatever else the listing has. */}
+                  {(steps === "imported" || (steps && locked)) && (
+                    <div className="flex flex-col gap-1 pt-2 text-sm">
                       <p className="font-medium">{TEXT.changeSteps(listing.symbol)}</p>
                       <ol className="list-decimal ps-5">{TEXT.changeStepList.map((step) => <li key={step}>{step}</li>)}</ol>
                     </div>

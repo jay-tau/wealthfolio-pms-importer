@@ -1783,6 +1783,12 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await frame.getByRole("dialog", { name: "Filter Ticker" }).waitFor();
     await tab.screenshot({ path: `${dir}/settings-filter-normal-light.png`, animations: "disabled" });
     await table.getByRole("button", { name: "Filter Ticker" }).click();
+    await lock(ISIN.IND).click();
+    await mappingRow(ISIN.IND).locator("[data-listing-card] fieldset").waitFor();
+    // Imported, with an archived account about: both are said.
+    assert.equal(await mappingRow(ISIN.IND).getByText(/^HDFCBANK has imported activities, so|^An archived account may hold trades/).count(), 2);
+    await section.screenshot({ path: `${dir}/settings-change-normal-light.png`, animations: "disabled" });
+    await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
     await tab.setViewportSize({ width: 320, height: 760 });
     await h(() => document.documentElement.classList.add("dark"));
     await region.evaluate((element) => { element.scrollLeft = 0; });
