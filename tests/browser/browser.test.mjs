@@ -643,6 +643,8 @@ async function assertChange(isin) {
 }
 /** It's locked, and its control still works: it opens the change with its steps. */
 async function assertLocked(isin) {
+  // The lock can show before the statuses are read, its control off until then.
+  await waitAction(isin, "Fix");
   await oneControl(isin, `Change listing for ${isin}. Imported, so locked`);
   assert.deepEqual([await lock(isin).count(), await controlOff(isin)], [1, false]);
 }
@@ -1341,7 +1343,7 @@ test("browser listings: filters have search, counts, select all and clear; statu
 
   // Every row has one control; a locked or archived one opens the same card, with the steps it takes.
   assert.equal(await lock(ISIN.POW).getAttribute("aria-label"), `Change listing for ${ISIN.POW}. Imported, so locked`);
-  assert.equal(await lock(ISIN.ETF).getAttribute("aria-label"), `Change listing for ${ISIN.ETF}. Check archived accounts`);
+  await oneControl(ISIN.ETF, `Change listing for ${ISIN.ETF}. Check archived accounts`);
   for (const isin of [ISIN.POW, ISIN.ETF]) assert.equal(await actionEnabled(lock(isin)), true);
   await assertChange(ISIN.IND);
 
