@@ -101,8 +101,8 @@ Replace `<version>` with the downloaded version in the command for your platform
    else blocks it. Review the check screen's list of traded listings with no recorded imports.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
    For a listing that already has imported activities, use the locked row’s **⋯ → Fix listing…** in Settings.
-   Settings blocks listing changes while an import is unfinished. The page shows each stage and how
-   long the import has run. When the check screen says it will wait for
+   Settings blocks listing changes while an import is unfinished. The page lists the import's steps,
+   the one it's on and how long it has run. When the check screen says it will wait for
    Wealthfolio's holdings, it waits up to two minutes for them to match the statement before it
    saves the import in the account’s import history. After 30 seconds of that wait,
    the page says that it's taking a while. Large drops are checked off the page's thread: you can cancel the check before adding other files.

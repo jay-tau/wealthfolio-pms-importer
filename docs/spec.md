@@ -1776,14 +1776,15 @@ Step 8's reading of the page:
   its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
   time left on the session's clocks, counting down, and "Check again".
 - **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
-  it runs, its stage shows (checking everything again, saving the plan, sending, reading back,
-  waiting for the holdings, saving the import history) with the time since Import was pressed, and
-  nothing else can be dropped or pressed: it can't be cancelled, since it holds the account's lock
+  it runs, a box lists its steps (checking everything again, saving the plan, sending, reading back,
+  waiting for the holdings when this import does, saving the import history), marks those done and the one it's on, and
+  shows the time since Import was pressed. Reading back once more after the wait counts as part of saving, so the
+  steps never go back. Nothing else can be dropped or pressed: it can't be cancelled, since it holds the account's lock
   and writes. That time, like a file check's, reads "59 s", then "1 min 00 s"; it's redrawn each
-  second, and it's outside the status region, so a screen reader hears each stage once. It's the
-  page's only count: the wait for the holdings says it lasts up to 2 minutes, and from 30 seconds into it
-  that it's taking a while. The time goes when the import settles. Its outcome: imported (how many
-  activities, or that nothing new was sent; that the holdings match when they were checked); changed
+  second, and it's outside the status region, so a screen reader hears each step once. It's the
+  page's only count: the wait for the holdings says it can take up to 2 minutes, and from 30 seconds into it
+  that it's taking a while. The box goes when the import settles. Its outcome: imported (how many
+  activities, or that nothing new was sent, and how long it took; that the holdings match when they were checked); changed
   or refused on step 1's rerun (the new evaluation shown, with why nothing was imported); failed
   (the host error's fixed text, and whether the batch is open, closed or unknown, with "Check again"
   or "Refresh"). Check again uses the settled account. If the account choice changed, use Clear all and add the same files to resolve the current choice.

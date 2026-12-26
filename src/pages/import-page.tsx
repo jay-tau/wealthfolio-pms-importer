@@ -14,6 +14,7 @@
 
 import { readWithinDeadline } from "../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
+import { CircleCheck } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
@@ -31,7 +32,8 @@ import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
 import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
-import { IMPORT_STAGES, TEXT } from "../components/check-screen/texts.ts";
+import { TEXT } from "../components/check-screen/texts.ts";
+import { ImportProgress, type Progress } from "../components/check-screen/import-progress.tsx";
 import { duration, holdLeft } from "../components/check-screen/view.ts";
 
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
@@ -50,28 +52,6 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
     hash = sha256Bytes(block);
   }
   return `${file.size}:${hash.join(",")}`;
-}
-
-/** The running import's stage, and when the import and that stage began. */
-type Progress = { stage: ImportStage; since: number; stageSince: number };
-/** A wait for Wealthfolio's holdings this long gets a line saying so. */
-const SLOW_WAIT_MS = 30_000;
-
-/** The import's stage and running time: one count, going up. The time is outside the status region, so a screen reader
- * hears each stage once, not every second. */
-function ImportProgress({ progress, now }: { progress: Progress; now: number }) {
-  const slow = progress.stage === "wait" && now - progress.stageSince >= SLOW_WAIT_MS;
-  return (
-    <div className="flex flex-col gap-1 text-sm">
-      <div role="status" data-stage={progress.stage} className="flex flex-col gap-1">
-        <p>{IMPORT_STAGES[progress.stage]}…</p>
-        {slow && <p data-slow-wait>{TEXT.slowWait}</p>}
-      </div>
-      <p className="text-muted-foreground tabular-nums" data-import-elapsed>
-        {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - progress.since) / 1000)))}
-      </p>
-    </div>
-  );
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
@@ -112,7 +92,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const [importing, setImporting] = useState(false);
   /** The import itself, while it runs. */
   const [progress, setProgress] = useState<Progress | undefined>(undefined);
-  const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
+  const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number; took: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -360,7 +340,12 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (!evaluation?.importable || !claimTurn("import")) return;
     let followUpDropId = dropId;
     const since = deps.clock.monotonic();
-    const onStage = (stage: ImportStage) => setProgress({ stage, since, stageSince: deps.clock.monotonic() });
+    const waits = evaluation.analysis?.holdingsCheck === true;
+    let waited = false;
+    const onStage = (stage: ImportStage) => {
+      setProgress({ stage, since, stageSince: deps.clock.monotonic(), waits, waited });
+      if (stage === "wait") waited = true;
+    };
     setImporting(true);
     onStage("rerun");
     setOutcome(undefined);
@@ -388,7 +373,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           setEvaluation(undefined);
           setClearText(undefined);
         }
-        setOutcome({ value: o, dropId });
+        setOutcome({ value: o, dropId, took: Math.floor((deps.clock.monotonic() - since) / 1000) });
       }
     } catch (e) {
       if (shown.current.id === dropId) {
@@ -538,7 +523,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         </div>
       )}
       {progress && <ImportProgress progress={progress} now={deps.clock.monotonic()} />}
-      {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
+      {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} took={outcome.took} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
         disabled={filesDisabled}
@@ -562,12 +547,16 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   );
 }
 
-function Outcome({ outcome, dropId, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; onCheckAgain: () => void; writing: boolean }) {
+function Outcome({ outcome, dropId, took, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; /** Seconds since Import was pressed. */ took: number; onCheckAgain: () => void; writing: boolean }) {
   if (outcome.kind === "imported") {
     return (
-      <div role="status" data-outcome="imported" data-outcome-drop-id={dropId} className="flex flex-col gap-1 text-sm">
-        <p className="font-medium">{TEXT.imported(outcome.sent)}</p>
-        {outcome.holdingsChecked && <p>{TEXT.holdingsMatched}</p>}
+      <div role="status" data-outcome="imported" data-outcome-drop-id={dropId} className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm">
+        <span aria-hidden="true" className="flex h-5 shrink-0 items-center"><CircleCheck className="size-4 text-success" /></span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-semibold">{TEXT.imported(outcome.sent, TEXT.elapsed(took))}</p>
+          {outcome.holdingsChecked && <p>{TEXT.holdingsMatched}</p>}
+          <p className="text-muted-foreground">{TEXT.importedNext}</p>
+        </div>
       </div>
     );
   }

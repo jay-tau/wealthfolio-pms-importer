@@ -4004,7 +4004,7 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   assert.equal(await unimportedListings.count(), 0);
 });
 
-test("browser: an import shows how long it has run, its only count, through the wait for the holdings", { skip }, async () => {
+test("browser: an import lists its steps and how long it has run, its only count, through the wait for the holdings", { skip }, async () => {
   await reset();
   await check(S01(), "import timer: first run");
   assert.equal(await h(() => window.harness.tickers()), 0);
@@ -4015,32 +4015,37 @@ test("browser: an import shows how long it has run, its only count, through the 
     await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent === text, text, { timeout: 5_000 });
   };
   const slow = frame.locator("[data-slow-wait]");
+  const steps = () => frame.locator("[data-step]").evaluateAll((all) => all.map((s) => [s.dataset.step, s.getAttribute("aria-current") ?? (s.textContent.includes("(done)") ? "done" : "")].join(" ").trim()));
+  const waiting = frame.locator('[data-step="wait"]');
   await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
-  await at(0, "Importing for 0 s");
-  await at(20_000, "Importing for 20 s");
-  await at(39_999, "Importing for 59 s");
-  await at(1, "Importing for 1 min 00 s");
+  await at(0, "0 s");
+  await at(20_000, "20 s");
+  await at(39_999, "59 s");
+  await at(1, "1 min 00 s");
+  assert.deepEqual(await steps(), ["rerun done", "stage done", "import step", "read-back", "wait", "publish"]);
+  assert.equal(await waiting.textContent(), "Wait for Wealthfolio's holdings to match the statementThis can take up to 2 minutes.");
   assert.equal(await h(() => window.harness.tickers()), 1);
   await h(() => { window.harness.releaseCalls(); window.harness.holdCalls("holdings"); });
   await frame.locator('[data-stage="wait"]').waitFor();
   // The count runs on through the wait, whose limit is in words; its 30 seconds start with it, a minute into the import.
-  await at(0, "Importing for 1 min 00 s");
-  assert.equal(await frame.locator("[data-stage]").textContent(), "Waiting up to 2 minutes for Wealthfolio's holdings to match the statement…");
-  await at(29_999, "Importing for 1 min 29 s");
+  await at(0, "1 min 00 s");
+  assert.equal(await frame.locator("[data-stage]").textContent(), "Wait for Wealthfolio's holdings to match the statement");
+  assert.deepEqual(await steps(), ["rerun done", "stage done", "import done", "read-back done", "wait step", "publish"]);
+  await at(29_999, "1 min 29 s");
   assert.equal(await slow.count(), 0);
-  await at(1, "Importing for 1 min 30 s");
+  await at(1, "1 min 30 s");
   const note = "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the 2 minutes run out, the page says how to finish the import.";
   assert.equal(await slow.textContent(), note);
-  // One status region holds the stage and the note, so both are announced; the ticking time is in no live region.
+  // One status region holds the step and the note, so both are announced; the ticking time is in no live region.
   assert.deepEqual(await h(() => {
     const live = (selector) => document.querySelector(selector).closest("[role], [aria-live]");
     const status = live("[data-stage] > p");
-    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: live("[data-slow-wait]") === status, time: live("[data-import-elapsed]") === null };
+    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: status?.textContent.endsWith(document.querySelector("[data-slow-wait]").textContent), time: live("[data-import-elapsed]") === null };
   }), { status: "status", off: null, busy: false, note: true, time: true });
   // Past the limit, until the wait sees it.
-  await at(91_001, "Importing for 3 min 01 s");
+  await at(91_001, "3 min 01 s");
   assert.equal(await slow.textContent(), note);
   // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
   await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls(); });
@@ -4054,8 +4059,34 @@ test("browser: an import shows how long it has run, its only count, through the 
   // As the note says, the page says how to finish it.
   await failed.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
+  // Every step it lists, and the one it's on, whenever either changes.
+  await h(() => {
+    window.seenSteps = [];
+    new MutationObserver(() => {
+      const all = [...document.querySelectorAll("[data-step]")];
+      const seen = `${all.map((s) => s.dataset.step).join(" ")}: ${all.filter((s) => s.ariaCurrent === "step").map((s) => s.dataset.step).join(" ")}`;
+      if (all.length && window.seenSteps.at(-1) !== seen) window.seenSteps.push(seen);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current"] });
+  });
+  const seenSteps = () => h(() => window.seenSteps.splice(0));
   await button("Finish the import").click();
-  await frame.locator('[data-outcome="imported"]').waitFor();
+  const imported = frame.locator('[data-outcome="imported"]');
+  await imported.waitFor();
+  assert.match(await imported.textContent(), /^Done in \d+ s\. Nothing new was sent\.Wealthfolio's holdings match the statement\./);
+  // The activities are read back once more after the wait: that's part of saving, so the steps never go back.
+  // (Steps that pass within one render are never drawn.)
+  const all = ["rerun", "stage", "import", "read-back", "wait", "publish"];
+  const forward = async (listed) => {
+    const seen = await seenSteps();
+    assert.deepEqual(seen, listed.map((step) => `${listed.join(" ")}: ${step}`).filter((s) => seen.includes(s)));
+    return seen.map((s) => s.split(": ")[1]);
+  };
+  assert.deepEqual((await forward(all)).slice(-2), ["wait", "publish"]);
+  // With nothing to send there's no wait for the holdings, and none is listed.
+  await check(S01(), "import timer: again", { firstRun: false });
+  await button("Import").click();
+  await imported.waitFor();
+  assert.equal((await forward(all.filter((step) => step !== "wait"))).at(-1), "publish");
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {

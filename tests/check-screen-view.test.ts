@@ -219,7 +219,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
   assert.equal(FORGET_OUTCOMES.activitiesRemain(1), "The account still has 1 activity from this add-on. Delete this add-on's activities in Wealthfolio first, then forget it.");
   // Every fixed text: no figure with a decimal point, no ISIN, no client code.
   // The wait's limit is in words on the page: the protocol's own.
-  assert.ok(IMPORT_STAGES.wait.startsWith(`Waiting up to ${HOLDINGS_TIMEOUT_MS / 60_000} minutes `));
+  assert.equal(TEXT.waitLimit, `This can take up to ${HOLDINGS_TIMEOUT_MS / 60_000} minutes.`);
   const fixed = [...Object.values(CHECK_HINTS), ...Object.values(FINDING_HINTS), ...Object.values(IMPORT_STAGES), ...Object.values(STATUS_LABELS),
     ...Object.values(TEXT).filter((t) => typeof t !== "function").flat().filter((t): t is string => typeof t === "string")];
   for (const t of fixed) assert.ok(!/\d\.\d|IN[EF]\d|ZZ\d/.test(t!), t);
