@@ -110,7 +110,7 @@ function Row({ row: { isin, name, state, option, search, problem, open, onOpen, 
       </div>
       {problem && !open && <p role="alert" className="text-destructive text-sm">{problem}</p>}
       {/* Closed, they fold as they were. Sent, they follow what happens: a Cancel due by then never shows. */}
-      <Fold show={open} live={state === "saved" || state === "unsettled"} onFolded={onFolded}>
+      <Fold show={open} live={state === "saving" || state === "saved" || state === "unsettled"} onFolded={onFolded}>
         <div ref={results} tabIndex={-1} role="group" aria-label={MATCHES.resultsFor(name)} className="pb-2 outline-none" style={{ paddingInlineStart: "1.75rem" }}>{children}</div>
       </Fold>
     </li>

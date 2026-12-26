@@ -3168,7 +3168,7 @@ test("mounted: Cancel stays in reach when the line being confirmed goes while th
   await p.waitForFunction(() => window.releaseHung);
   const cancel = p.getByRole("button", { name: "Cancel", exact: true });
   await cancel.waitFor();
-  assert.equal(await cancel.count(), 1);
+  assert.equal(await p.locator("button").evaluateAll((all) => all.filter((b) => b.textContent === "Cancel").length), 1, "nor a second one on a line folding away");
   await cancel.click();
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.evaluate(() => window.releaseHung());
