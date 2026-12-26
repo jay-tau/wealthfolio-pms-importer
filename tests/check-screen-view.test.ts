@@ -226,7 +226,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
 });
 
 test("listing changes: a block's fixed reason, a change's outcome, in the confirmation's own words", () => {
-  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Close any open card, then press Refresh and use the locked row’s ⋯ → Fix listing… when available.");
+  assert.equal(changeBlockText("imported"), "Imported activities may be blocking this change. Close any open card, then press Refresh and use the icon beside the ticker again.");
   assert.equal(changeBlockText("open-batch"), CONFIRM_REFUSED["open-batch"]);
   assert.equal(changeBlockText("unprovable"), CONFIRM_REFUSED.unprovable);
   const listing = { symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" };

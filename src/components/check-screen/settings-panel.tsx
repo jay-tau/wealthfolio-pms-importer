@@ -6,8 +6,8 @@
 
 import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { type FixReason, type ForgottenAccount, type ListingFixReview, reviewListingFix, runListingFix } from "../../host/fix-listing.ts";
-import { Badge, Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
-import { ChevronDown, Info, Lock, MoreHorizontal, Pencil, TriangleAlert } from "lucide-react";
+import { Badge, Button, Checkbox, Input, Popover, PopoverContent, PopoverTrigger, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@wealthfolio/ui";
+import { ChevronDown, Info, Lock, Pencil, TriangleAlert } from "lucide-react";
 import { type ReactNode, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type ChangeBlock, type HostAccount, type HostDeps, type ListingOption, type ListingSuggestions, type MappingStatus, type RecordRead, type StoredListing, HostError, changeBlock, confirmListing, currentBseScrip, forgetAccount,
@@ -51,7 +51,7 @@ const fixText = {
   unknown: "The listing switch may not have been saved. Press Refresh to see the listing.",
   written: "The replacement listing was found. Its final checks are still unverified.",
   other: "The selected replacement wasn’t found. Check the listing before importing.",
-  verified: "Listing fixed.",
+  verified: "Listing switched.",
 };
 
 const fixReadState = (target: StoredListing, current: StoredListing | undefined) =>
@@ -81,27 +81,27 @@ function PriceNotice({ isin }: { isin: string }) {
   );
 }
 
-/** The row's status. The pencil is also the row's only action, Change listing: `change` holds it,
- * or why it's unavailable (the button then stays focusable, so its tooltip can say so). */
-function StatusIcon({ row, notChecked, showFix, change, pencilRef }: {
-  row: MappingStatus; notChecked: boolean; showFix: boolean; change: { reason?: string; run?: (button: HTMLElement) => void };
-  pencilRef: Ref<HTMLButtonElement>;
+/** The row's status and its only action, Change listing: `change` holds it, or why it's unavailable
+ * (the button then stays focusable, so its tooltip can say so). */
+function StatusIcon({ row, notChecked, change, buttonRef }: {
+  row: MappingStatus; notChecked: boolean; change: { reason?: string; run?: (button: HTMLElement) => void };
+  buttonRef: Ref<HTMLButtonElement>;
 }) {
   const [open, setOpen] = useState(false);
   const status = listingStatus(row);
   const Icon = statusIcons[status];
-  const pencil = status === "change";
-  const text = pencil ? [TEXT.changeListing, ...(change.reason ? [change.reason] : notChecked ? [TEXT.listingNotChecked] : [])] : [
-    ...(row.locked ? [TEXT.lockedListing] : []),
-    ...(row.archiveReview ? [showFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades] : []),
-    ...(!row.locked && notChecked ? [TEXT.listingNotChecked] : []),
+  const text = [
+    TEXT.changeListing,
+    ...(row.locked ? [TEXT.lockedListing] : row.archiveReview ? [TEXT.archivedMayHoldTrades] : []),
+    ...(change.reason ? [change.reason] : notChecked ? [TEXT.listingNotChecked] : []),
   ];
+  const label = `${TEXT.changeListing} for ${row.isin}`;
   const id = `listing-status-${row.isin}`;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger ref={pencil ? pencilRef : undefined} render={<button type="button" data-change-available={pencil && change.run ? "" : undefined} aria-label={pencil ? `${TEXT.changeListing} for ${row.isin}` : STATUSES[status]} aria-describedby={open ? id : undefined}
-        aria-disabled={pencil && !change.run ? true : undefined} onClick={pencil ? (event) => change.run?.(event.currentTarget) : undefined}
-        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-sm p-0 focus-visible:outline-2 focus-visible:outline-ring ${pencil && change.run ? "cursor-pointer" : "cursor-default"} ${statusClasses[status]}`} />}>
+      <TooltipTrigger ref={buttonRef} render={<button type="button" data-change-listing={status} data-change-available={change.run ? status : undefined} aria-label={status === "change" ? label : `${label}. ${STATUSES[status]}`} aria-describedby={open ? id : undefined}
+        aria-disabled={change.run ? undefined : true} onClick={(event) => change.run?.(event.currentTarget)}
+        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-sm p-0 focus-visible:outline-2 focus-visible:outline-ring ${change.run ? "cursor-pointer hover:bg-muted" : "cursor-default"} ${statusClasses[status]}`} />}>
         <Icon aria-hidden="true" className="size-3.5" />
       </TooltipTrigger>
       <TooltipContent id={id} role="tooltip">{text.map((line) => <span key={line} className="block">{line}</span>)}</TooltipContent>
@@ -193,20 +193,18 @@ function ConfirmationNotice({ result, reimport, isin, mapping = true, refusal = 
 }
 
 /**
- * One confirmed listing and its change: "Change" first asks whether it can change; when it
+ * One confirmed listing and its change: Change listing first asks whether it can change; when it
  * can't, the fixed reason shows; when it can, the listing card searches by the ISIN, and the user may
- * search too; only the card's latest search shows. A confirmation's refusal stays on the card until
+ * search too; only the card's latest search shows. With imported activities, or archived accounts that
+ * may hold some, changing it takes steps: the card says so, and what it picks is reviewed first. A confirmation's refusal stays on the card until
  * the next search or confirmation; a change closes it.
  */
-function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, off, hidden, filtered, unavailable, refusal, confirmation, fixNotice, onRefusal, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
+function MappingRow({ deps, row, block, blocked, notChecked, off, hidden, filtered, unavailable, refusal, confirmation, fixNotice, onRefusal, onFixNotice, onAccountsRead, onOpen, onPhase, onConfirmation, onBusy, rowReads, readSignal, onReadFailure, isCurrent, canOpen, dropId }: {
   deps: HostDeps;
   row: MappingStatus;
   block?: ChangeBlock;
   blocked: boolean;
-  canFix: boolean;
   notChecked: boolean;
-  /** The statuses are being read. */
-  scanning: boolean;
   off: boolean;
   hidden: boolean;
   filtered: boolean;
@@ -231,8 +229,8 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
 }) {
   const { isin, listing, name, locked, archiveReview, prices, bseScrip } = row;
   const [phase, setPhase] = useState<"idle" | "checking" | "open">("idle");
-  const showFix = (locked || archiveReview === true) && canFix && phase !== "open";
-  const [mode, setMode] = useState<"change" | "fix">("change");
+  /** Why the open change takes steps, if it does. */
+  const [steps, setSteps] = useState<"imported" | "archived">();
   const [preview, setPreview] = useState<ListingFixReview>();
   const needsArchiveReview = preview && preview.archived.length > 0 && !preview.archivedAcknowledged;
   const remaining = preview?.accounts.some(({ count }) => count > 0);
@@ -244,18 +242,14 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
   const rowRead = useRef<AbortController | undefined>(undefined);
   const expected = useRef<StoredListing | undefined>(undefined);
   const retired = useRef(false);
-  /** The row's ⋯, or its pencil: a row has one or the other. */
-  const actions = useRef<HTMLButtonElement>(null);
-  const pencil = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const detail = useRef<HTMLTableCellElement>(null);
   const checking = useRef<HTMLParagraphElement>(null);
   const focusRequest = useRef<(() => void) | undefined>(undefined);
   const returnOnIdle = useRef(false);
-  const [skipMenuFocus, setSkipMenuFocus] = useState(false);
   const view = phase === "open" ? (preview ? "preview" : "card") : phase;
   const previousView = useRef(view);
-  const inRow = (target: Node | null) => target !== null && (actions.current?.contains(target) || detail.current?.contains(target) || menu.current?.contains(target));
+  const inRow = (target: Node | null) => target !== null && detail.current?.contains(target);
   const ownsFocus = () => {
     const active = document.activeElement;
     return !active || active === document.body || inRow(active);
@@ -288,9 +282,6 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
   const moveFocus = (target: HTMLElement | null | undefined) => {
     if (!focusRequest.current) return;
     if (!ownsFocus()) { endFocusRequest(); return; }
-    // Base UI can refocus the chosen menu item after its click; hand it off to the new target.
-    const active = document.activeElement;
-    if (target && active instanceof HTMLElement && menu.current?.contains(active)) active.blur();
     target?.focus();
   };
   useLayoutEffect(() => {
@@ -302,10 +293,9 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
     if (view === "preview") moveFocus(detail.current?.querySelector<HTMLElement>('[role="alertdialog"]'));
     if (view === "idle") {
       if (returnOnIdle.current) {
-        const trigger = actions.current ?? pencil.current;
+        const trigger = button.current;
         const section = trigger?.closest("section");
-        // While the statuses are being read, the row may be about to swap its pencil and ⋯.
-        const usable = !scanning && trigger && !trigger.disabled && trigger.getAttribute("aria-disabled") !== "true";
+        const usable = trigger && trigger.getAttribute("aria-disabled") !== "true";
         const target = !filtered && !hidden && usable ? visibleFocus(trigger) : undefined;
         const outside = section?.querySelector<HTMLElement>(`[data-mapping-refusal="${isin}"] [data-row-notice]`)
           ?? (filtered || hidden ? section?.querySelector<HTMLElement>(`[data-mapping-notice="${isin}"] [data-row-notice]`) : undefined);
@@ -348,7 +338,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
   const close = (returning = false) => {
     latest.current++;
     rowRead.current?.abort();
-    // Close is a new focus action, even when a write turn ended the menu request.
+    // Close is a new focus action, even when a write turn ended the button's request.
     if (returning) startFocusRequest(true);
     else endFocusRequest();
     setPhase("idle");
@@ -383,25 +373,24 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
     returnOnIdle.current = Boolean(focusRequest.current);
     setPhase("idle");
   };
-  const open = async (mode: "change" | "fix", pencil?: HTMLElement) => {
+  const open = async (button: HTMLElement) => {
     if (!canOpen()) return;
-    // The pencil is outside `inRow`, so moving to it later still ends the request.
-    pencil?.blur();
+    // The button is outside `inRow`, so moving to it later still ends the request.
+    button.blur();
     startFocusRequest();
-    setSkipMenuFocus(true);
     const { active, finish } = startRead();
     expected.current = listing;
     onRefusal();
-    setMode(mode);
     setPhase("checking");
     onOpen();
     try {
       const block = await changeBlock(deps.host, listing, deps, active);
       if (!active()) return;
-      if (mode === "fix" ? block !== "imported" && block !== "archived" : block !== undefined) {
-        refuse(block ? changeBlockText(block) : "This listing can now be changed. Use Refresh.");
+      if (block !== undefined && block !== "imported" && block !== "archived") {
+        refuse(changeBlockText(block));
         return;
       }
+      setSteps(block);
       setPhase("open");
       search((active) => suggestListings(deps.host, isin, "", undefined, undefined, active));
     } catch (e) {
@@ -499,17 +488,15 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
   };
 
   const status = listingStatus(row);
-  const changeReason = locked ? "Locked: it has imported activities" : archiveReview ? (showFix ? changeBlockText("archived") : TEXT.archivedMayHoldTrades) : block && !notChecked ? changeBlockText(block) :
+  const changeReason = block && !notChecked ? changeBlockText(block) :
     phase === "checking" ? TEXT.checkingChange : phase === "open" ? TEXT.changeOpen : blocked ? TEXT.checkingChange : off ? TEXT.settingsBusy : undefined;
-  const canChange = !locked && !archiveReview && !blocked && phase === "idle" && !off;
-  const reasonId = `change-reason-${isin}`;
+  const canChange = !blocked && phase === "idle" && !off;
   return (
     <>
       <TableRow data-mapping={unavailable ? undefined : isin} data-listing-status={status} hidden={hidden}>
         <TableHead scope="row" aria-label={listing.symbol} className="h-auto whitespace-nowrap px-2 py-1 text-foreground font-medium">
           <span className="flex items-center gap-1">
-            <StatusIcon row={row} notChecked={notChecked} showFix={showFix}
-              pencilRef={pencil} change={{ reason: changeReason, run: canChange ? (pencil) => void open("change", pencil) : undefined }} />
+            <StatusIcon row={row} notChecked={notChecked} buttonRef={button} change={{ reason: changeReason, run: canChange ? (button) => void open(button) : undefined }} />
             <span>{listing.symbol}</span>
           </span>
         </TableHead>
@@ -524,29 +511,11 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
         </TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5">{listingValue("Exchange", row)}</TableCell>
         <TableCell className="whitespace-nowrap px-2 py-1.5 font-mono text-xs">{isin}</TableCell>
-        <TableCell className="w-10 px-2 py-1 text-end">
-          {status !== "change" && (
-            <DropdownMenu onOpenChange={(open) => { if (open) setSkipMenuFocus(false); }}>
-              {/* Off while the statuses are read, without the dimming, which would blink on every read. */}
-              <DropdownMenuTrigger ref={actions} disabled={off || scanning || phase === "checking"} style={scanning && !off ? { opacity: 1 } : undefined} render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${isin}`} disabled={off || scanning || phase === "checking"} className="size-6 rounded-sm p-0 text-muted-foreground max-lg:after:-inset-2" />}>
-                <MoreHorizontal aria-hidden="true" className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent ref={menu} align="end" className="w-60" finalFocus={skipMenuFocus ? false : undefined}>
-                <DropdownMenuItem aria-label={`Change listing for ${isin}`} aria-describedby={changeReason ? reasonId : undefined} disabled data-change-listing
-                  className="flex-col items-start gap-0">
-                  <span>{TEXT.changeListing}</span>
-                  {changeReason && <span id={reasonId} className="text-xs text-muted-foreground">{changeReason}</span>}
-                </DropdownMenuItem>
-                {showFix && <DropdownMenuItem aria-label={`Fix listing for ${isin}`} disabled={off || phase === "checking"} onClick={() => void open("fix")}>Fix listing…</DropdownMenuItem>}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </TableCell>
       </TableRow>
       {(bseScrip || phase !== "idle" || refusal || confirmation || fixNotice) && (
         <TableRow data-mapping-detail={unavailable ? undefined : isin} hidden={hidden}>
           {/* Focusable so a click on its padding or gaps keeps focus in this row, not the table, while a focus move is pending. */}
-          <TableCell ref={detail} tabIndex={-1} colSpan={COLUMNS.length + 1} className="px-2 pb-2 pt-0">
+          <TableCell ref={detail} tabIndex={-1} colSpan={COLUMNS.length} className="px-2 pb-2 pt-0">
             {/* Takes the table's width without adding to it, however long a search result's name is. */}
             <div className="flex flex-col gap-2" style={{ width: 0, minWidth: "100%" }}>
               {bseScrip && (
@@ -554,7 +523,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
               )}
               {phase === "checking" && <p ref={checking} role="status" tabIndex={-1} className="text-sm text-muted-foreground">{TEXT.checkingChange}</p>}
               {phase === "open" && preview && (
-                <div role="alertdialog" aria-label="Fix listing" tabIndex={-1} className="flex flex-col gap-2 rounded border p-3">
+                <div role="alertdialog" aria-label={TEXT.changeListing} tabIndex={-1} className="flex flex-col gap-2 rounded border p-3">
                   <p className="font-medium">Switch from {listing.symbol} to {preview.option.listing?.symbol}?</p>
                   {preview.archived.length > 0 && (
                     <fieldset className="flex flex-col gap-2">
@@ -587,7 +556,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
                         </>
                       )}
                       {history.length > 0 &&
-                        <p>If the guide closes after you delete the imports, use <strong>Forget this account…</strong> for the accounts marked as having saved PMS history. Then use the row’s pencil if it has one, or <strong>⋯ → Fix listing…</strong> again.</p>}
+                        <p>If the guide closes after you delete the imports, use <strong>Forget this account…</strong> for the accounts marked as having saved PMS history. Then press the icon beside this ticker again.</p>}
                     </>
                   )}
                   {card.problem && <p role="alert" className="text-sm text-destructive">{card.problem}</p>}
@@ -603,11 +572,18 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
               )}
               {phase === "open" && !preview && (
                 <div className="flex flex-col gap-2">
+                  {steps === "archived" && <p className="text-sm">{TEXT.changeArchived}</p>}
+                  {steps === "imported" && (
+                    <div className="flex flex-col gap-1 text-sm">
+                      <p className="font-medium">{TEXT.changeSteps(listing.symbol)}</p>
+                      <ol className="list-decimal ps-5">{TEXT.changeStepList.map((step) => <li key={step}>{step}</li>)}</ol>
+                    </div>
+                  )}
                   <ListingCard
                     isin={isin}
                     name={listing.symbol}
                     currentListing={listing}
-                    reviewFirst={mode === "fix"}
+                    reviewFirst={steps !== undefined}
                     suggestions={card.suggestions}
                     searching={card.searching}
                     searchId={card.search}
@@ -620,7 +596,7 @@ function MappingRow({ deps, row, block, blocked, canFix, notChecked, scanning, o
                       onConfirmation();
                       search((active) => searchListings(deps.host, isin, text, "", undefined, active));
                     }}
-                    onConfirm={(option) => { if (mode === "fix") void reviewFix(option); else void confirm(option); }}
+                    onConfirm={(option) => { if (steps) void reviewFix(option); else void confirm(option); }}
                   />
                   <div>
                     <Button type="button" variant="outline" disabled={off || busy} onClick={() => {
@@ -1071,7 +1047,6 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                     </TableHead>
                   );
                 })}
-                <TableHead scope="col" aria-label="Actions" className="h-9 w-10 px-2 py-1" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1079,7 +1054,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                 const { isin } = row;
                 const filtered = !matchesFilters(row, filters);
                 const shown = !filtered || openRows.has(isin);
-                return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} canFix={!blocked && !block} notChecked={notChecked} scanning={status === undefined} off={off || listingsFailed}
+                return <MappingRow key={isin} deps={deps} row={row} block={block} blocked={blocked} notChecked={notChecked} off={off || listingsFailed}
                   hidden={listingsFailed || !shown} filtered={filtered} unavailable={listingsFailed} isCurrent={isCurrent} canOpen={canOpen} dropId={dropId} onBusy={changeTurn} rowReads={rowReads} readSignal={() => lifetime.current?.signal} onReadFailure={() => setListingReadBackFailed(true)}
                   refusal={!listingsFailed && !filtered ? refusals[isin]?.text : undefined} onRefusal={(text) => onRefusal(isin, text ? { listing: row.listing, text } : undefined)}
                   confirmation={shown && !listingsFailed && visibleConfirmation?.isin === isin ? visibleConfirmation : undefined}
@@ -1106,7 +1081,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
                   )}
                 />;
               })}
-              {visible.length === 0 && activeFilters.length > 0 && <TableRow><TableCell colSpan={COLUMNS.length + 1} className="px-2 py-3 text-muted-foreground">{TEXT.noMatchingListings}</TableCell></TableRow>}
+              {visible.length === 0 && activeFilters.length > 0 && <TableRow><TableCell colSpan={COLUMNS.length} className="px-2 py-3 text-muted-foreground">{TEXT.noMatchingListings}</TableCell></TableRow>}
             </TableBody>
           </Table>
         </TooltipProvider>
