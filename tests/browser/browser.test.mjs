@@ -4810,6 +4810,30 @@ test("browser listings: a name that came before the rest of its read stays throu
   await mappingRow(ISIN.POW).getByText("Example Power").waitFor();
 });
 
+test("browser listings: a price symbol goes with the asset cleared from its listing, at once", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc", locked: true },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", recorded: true },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Example Fund", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN);
+  const row = mappingRow(ISIN.ETF);
+  await row.getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
+  // The same listing without its asset, and the read of what it shows now held up by another row's.
+  await h((isin) => window.harness.restoreSettingsListing(isin, "EXETF"), ISIN.ETF);
+  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+  await row.getByText("Price symbol EXETF-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
+  assert.equal(await row.getByText("Example Fund").count(), 1, "the listing's own name stays");
+  await h(() => window.harness.releaseCalls("profiles"));
+});
+
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {
   await reset();
   await h(() => {

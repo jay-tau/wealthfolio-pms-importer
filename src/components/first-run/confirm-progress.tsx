@@ -44,6 +44,10 @@ export function ConfirmProgress({ batch: { done, total, stopping }, running, onS
     if (!active || active === document.body || active.closest("[hidden]")) element?.focus({ preventScroll: true });
     return () => { if (element?.contains(document.activeElement)) leave.current(); };
   }, []);
+  // Done, its button hides: the line keeps the focus the button had.
+  useLayoutEffect(() => {
+    if (!running && box.current?.contains(document.activeElement)) box.current.focus({ preventScroll: true });
+  }, [running]);
   return (
     <div ref={box} role="group" aria-label={CONFIRMING} tabIndex={-1} data-confirm-progress className="flex flex-col gap-2 outline-none">
       <div className="flex flex-wrap items-center justify-between gap-3">

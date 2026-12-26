@@ -923,7 +923,9 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
   const mappings = sortListings((status?.rows ?? plainRows ?? []).map((row: MappingStatus): MappingStatus => {
     const before = describing ? described.current.get(row.isin) : undefined;
     if (!before || !sameListing(before.listing, row.listing)) return row;
-    return { ...row, name: row.name ?? before.name, prices: row.prices ?? before.prices, bseScrip: row.bseScrip ?? before.bseScrip };
+    // Price symbols are the asset's: they go with it when it's cleared from the listing.
+    const prices = before.listing.assetId === row.listing.assetId ? before.prices : undefined;
+    return { ...row, name: row.name ?? before.name, prices: row.prices ?? prices, bseScrip: row.bseScrip ?? before.bseScrip };
   }), sort);
   useLayoutEffect(() => { described.current = new Map(mappings.map((row) => [row.isin, row])); });
   const activeFilters = filterColumns(filters);

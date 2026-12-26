@@ -1842,8 +1842,8 @@ Step 8's reading of the page:
   send no further requests, and the panel discards their late results. Account records already
   requested still register any holds they reveal (§7.2, §7.3).
   An expired or replaced read issues no further calls. The table reads again on reload and on
-  the existing refresh after writes. While it does, a listing that hasn't changed keeps the name, price
-  symbols and BSE scrip note it last showed. Pressing "Change listing" runs `changeBlock` without the table's
+  the existing refresh after writes. While it does, a listing that hasn't changed keeps the name, BSE scrip
+  note and, on the same asset, price symbols it last showed. Pressing "Change listing" runs `changeBlock` without the table's
   deadline and either shows its reason or opens the first-run listing card. Change, opened from the
   row's menu or its pencil, and Fix, opened from the menu, focus the checking status, then the card's search box; Fix's preview focuses
   its guide. A refusal of the initial opening check or Close returns focus to that row's menu button

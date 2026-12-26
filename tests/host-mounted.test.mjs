@@ -2609,6 +2609,28 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: a finished confirm all keeps the focus its Stop had", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const held = new Promise((resolve) => { window.releaseWrite = resolve; });
+    window.harness.host.hooks.push(async ({ name, phase, args }) => {
+      if (name === "storageSet" && phase === "before" && args[0] === "isin:" + a[1]) await held;
+    });
+    window.harness.firstRun(c, [a]);
+  }, [CLIENT, IND]);
+  await p.getByRole("button", { name: "Confirm all matched" }).and(p.locator("button:enabled")).press("Enter");
+  await p.getByText("Confirming 1 of 1").waitFor();
+  await p.keyboard.press("Tab");
+  assert.equal(await p.evaluate(() => document.activeElement.textContent), "Stop");
+  await p.evaluate(() => window.releaseWrite());
+  await p.locator("[data-confirm-progress] p").getByText("Confirmed 1 listing").waitFor();
+  await p.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "hidden" });
+  assert.equal(await p.evaluate(() => document.activeElement.getAttribute("aria-label")), "Confirming listings");
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
 test("mounted: Stop now ends confirm all while a read hangs", { skip }, async () => {
   const { p, errors, quiet } = await page();
   await fourMatched(p);
