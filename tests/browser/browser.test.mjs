@@ -4853,7 +4853,7 @@ test("browser listings: a name that came before the rest of its read stays throu
   await mappingRow(ISIN.POW).getByText("Example Power").waitFor();
 });
 
-test("browser listings: a price symbol goes with the asset cleared from its listing, at once", { skip }, async () => {
+test("browser listings: a price symbol goes with the asset cleared from its listing, or replaced, at once", { skip }, async () => {
   await reset();
   await h((isin) => {
     window.harness.seedSettingsListings([
@@ -4866,15 +4866,24 @@ test("browser listings: a price symbol goes with the asset cleared from its list
     window.harness.reload();
   }, ISIN);
   const row = mappingRow(ISIN.ETF);
-  await row.getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
-  // The same listing without its asset, and the read of what it shows now held up by another row's.
-  await h((isin) => window.harness.restoreSettingsListing(isin, "EXETF"), ISIN.ETF);
-  await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
-  await button("Refresh").click();
-  await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
-  await row.getByText("Price symbol EXETF-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
-  assert.equal(await row.getByText("Example Fund").count(), 1, "the listing's own name stays");
-  await h(() => window.harness.releaseCalls("profiles"));
+  const recorded = (await h((isin) => window.harness.mapping(isin), ISIN.ETF)).assetId;
+  const other = await h(() => window.harness.addAsset({ symbol: "EXOTHER", name: "Example Other" }));
+  // The same listing without its asset, then with another one, and the read of what it shows now held up.
+  for (const now of [undefined, other]) {
+    await row.getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
+    await h(({ isin, now }) => window.harness.restoreSettingsListing(isin, "EXETF", "XNSE", now), { isin: ISIN.ETF, now });
+    await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
+    await button("Refresh").click();
+    await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
+    await row.getByText("Price symbol EXETF-FIXTURE.NS").waitFor({ state: "detached", timeout: 4_000 });
+    assert.equal(await row.getByText("Example Fund").count(), 1, "the listing's own name stays");
+    await h(({ isin, recorded }) => {
+      window.harness.clearHooks();
+      window.harness.releaseCalls("profiles");
+      window.harness.restoreSettingsListing(isin, "EXETF", "XNSE", recorded);
+    }, { isin: ISIN.ETF, recorded });
+    await button("Refresh").click();
+  }
 
   // A listing with no recorded asset shows the symbol of its trades' asset, which another read may find changed: it isn't kept either.
   await h((isin) => {
