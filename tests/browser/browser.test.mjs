@@ -1961,12 +1961,15 @@ async function firstRunPicking(picks) {
   const act = async () => {
     const createButton = button("Create account");
     if ((await createButton.count()) && (await createButton.isEnabled())) return createButton.click();
-    for (const c of await frame.locator("[data-listing-card]").all()) {
-      if (await c.getByText("Searching…").count()) continue;
-      const text = (await c.textContent()) ?? "";
-      const isin = Object.keys(picks).find((i) => text.includes(i));
+    // The cards that can be answered now, by ISIN and read at one moment: one being saved, or folding
+    // away since, can go at any time, but these stay until they're answered.
+    const open = await frame.locator("[data-listing-card]").evaluateAll((cards) => cards
+      .filter((card) => !card.querySelector('[role="search"] input').disabled && !card.textContent.includes("Searching…"))
+      .map((card) => card.dataset.isin));
+    for (const isin of open) {
+      const c = frame.locator(`[data-listing-card][data-isin="${isin}"]`);
       const confirm = c.getByRole("button", { name: "Confirm this listing" });
-      if (isin === undefined) {
+      if (!picks[isin]) {
         if (await confirm.isEnabled()) return confirm.click();
         continue;
       }
