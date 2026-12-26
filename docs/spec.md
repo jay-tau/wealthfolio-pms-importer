@@ -865,8 +865,8 @@ without uninstalling it to regain access.
   the batch after the listing being confirmed, which is still read back, then reconciled unless its
   targeted read-back timed out. While that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
   the read-back keeps its own 30-second deadline. When the batch ends, a screen reader hears how many
-  listings it confirmed. Questions still open come back and take the focus the line had; with none, but an
-  answer unsettled, the note with "Refresh" takes it. When the batch answered every question, the line
+  listings it confirmed. Listing questions still open come back and take the focus the line had; with none, but an
+  answer unsettled, the note with "Refresh" takes it. When the batch answered every listing question, the line
   stays until the check starts, the next answer, or the questions are read again.
 
 ## 6. Checks

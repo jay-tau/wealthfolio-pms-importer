@@ -410,7 +410,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       // not queuing it at all is the plainer rule.)
       if (reconcile && !retired.current) await reload();
       setBusy(false);
-      if (batchDone.current) setBatchSaid(listingsConfirmed(batchDone.current));
+      if (batchDone.current !== undefined) setBatchSaid(listingsConfirmed(batchDone.current));
       setBatch((b) => b && b.done === b.total && currentQuestions.current.length === 0 ? b : undefined);
       // An answered card folds away now; one still asked is simply shown.
       setClosing((c) => c && !currentQuestions.current.some(({ isin }) => isin === c.question.isin) ? { ...c, saving: false } : undefined);
@@ -536,6 +536,11 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
+    // Counted once storage shows it, even if the batch can't go on from here.
+    if (batch && !refusal && refreshed !== "read-failed") {
+      const done = batchDone.current = (batchDone.current ?? 0) + 1;
+      setBatch((b) => b && { ...b, done });
+    }
     return refreshed === "ok" && !refusal && !resolvedDespiteRefusal;
   };
   const matched = (questions: readonly ListingQuestion[], rendered = false) => questions.flatMap((question) => {
@@ -673,8 +678,6 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
               // Each confirmation reconciles once. A failed read needs the user’s retry.
               if (!await confirm(next.question, next.option, true)) break;
               reconciled = true;
-              const done = ++batchDone.current;
-              setBatch((b) => b && { ...b, done });
             }
           }, false)}>Confirm all matched</Button>
         </Fold>

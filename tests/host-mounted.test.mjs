@@ -2196,6 +2196,7 @@ test("mounted: a bulk write is acknowledged when another card cannot rerank", { 
   assert.equal(await p.getByText("Something this confirmation depends on changed").count(), 0);
   assert.deepEqual(await p.evaluate(() => ["INE000X01014", "INE000Y01012"].map(
     (isin) => window.harness.host.storage.has("isin:" + isin))), [true, false]);
+  assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 1 listing");
   const cached = p.getByText("NSE · EXETF", { exact: true });
   await cached.waitFor();
   const confirm = p.getByRole("button", { name: "Confirm all matched" });
@@ -2627,6 +2628,7 @@ test("mounted: Stop now ends confirm all while a read hangs", { skip }, async ()
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   assert.equal(await savedListings(p), 1);
   assert.equal(await p.locator("[data-listing-card]").count(), 3);
+  assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings", "none that storage has shown yet");
   await p.evaluate(() => window.releaseHung());
   await quiet();
   await p.close();
