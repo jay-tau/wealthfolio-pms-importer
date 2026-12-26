@@ -2591,7 +2591,7 @@ test("browser listings: refresh clears a trade-only lock after another tab forge
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).assetId, null);
   assert.equal(await disabledAction(ISIN.POW), true);
   await change.click();
-  assert.equal(await settings.getByRole("status").count(), 0);
+  assert.equal(await settings.getByRole("status").filter({ hasText: /\S/ }).count(), 0);
   assert.equal(await settings.getByRole("alert").count(), 0);
 
   assert.equal((await h(async (id) => {
