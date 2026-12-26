@@ -167,17 +167,20 @@ export function summary(evaluation: Evaluation): Summary | undefined {
   const a = evaluation.analysis;
   if (!a || a.scope !== "full") return undefined;
   const byDay = new Map<string, Map<string, number>>();
+  /** What a day's rounding is for, when nothing else is on that day. */
+  const settles = new Map<string, string>();
   for (const i of a.toSend) {
     const p = a.plan[i];
     const kinds = byDay.get(p.localDate) ?? new Map<string, number>();
     const kind = p.role === "stt" ? "STT" : p.role === "rounding" ? "ROUNDING" : p.row.activityType;
     kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
     byDay.set(p.localDate, kinds);
+    if (p.settles) settles.set(p.localDate, p.settles);
   }
   const days = [...byDay.keys()].sort().map((d) => {
     const kinds = byDay.get(d)!;
     const order = [...KIND_ORDER, "STT", "ROUNDING"];
-    const words = order.filter((k) => kinds.has(k)).map((k) => TEXT.kindCount(k, kinds.get(k)!));
+    const words = order.filter((k) => kinds.has(k)).map((k) => TEXT.kindCount(k, kinds.get(k)!) + (k === "ROUNDING" && settles.has(d) ? ` for the ${settles.get(d)}` : ""));
     return { day: day(d), count: [...kinds.values()].reduce((s, n) => s + n, 0), kinds: words.join(", ") };
   });
   const lockingListings: Summary["lockingListings"] = [];

@@ -20,8 +20,9 @@ Each rounding entry is titled **Cash rounding** in Wealthfolio's full-width acti
 its exact amount and reason in its notes, for example
 `+₹0.0034 · brings cash to the PMS Bank Book balance for 16/11/2026`. In a narrow window,
 Wealthfolio labels every cash entry **Cash**. The activity list shows amounts to 2 decimals, so a
-rounding of less than half a paisa reads ₹0.00 there. Roundings imported by 0.3.0 or earlier keep
-the title **Rounding**.
+rounding of less than half a paisa reads ₹0.00 there. The PMS usually books a sale's cash the next
+working day, so a rounding can be the only entry on a day. Its title then says what it's for:
+**Cash rounding · sales of 19/11/2026**. Roundings already imported keep the title they have.
 
 - Reads WealthSpectrum reports; tested with one PMS. Other PMS firms may customise these reports,
   and firms on other back-office software produce different files.

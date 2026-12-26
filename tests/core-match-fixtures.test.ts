@@ -107,6 +107,13 @@ const planView = (a: DropAnalysis) =>
     date: p.localDate, order: p.order, instant: p.instant, rowDate: p.row.date, type: p.row.activityType, subtype: p.row.subtype, isExternal: p.row.isExternal,
     amount: p.row.amount, comment: p.row.comment, description: p.row.description, recordId: p.row.sourceRecordId, status: a.alreadyImported.includes(i) ? "already-imported" : "new",
   }));
+/** What the fixtures' ledger books on the dates that have no other activity: sales of the trading day before. */
+const ALONE: Record<string, string> = { "2026-11-19": "sales of 18/11/2026", "2026-11-20": "sales of 19/11/2026", "2026-11-25": "sale of 24/11/2026" };
+const roundingTitle = (d: Drop, date: string) => {
+  if (d.acts.some((a) => a.date === date && a.rounding === undefined)) return "Cash rounding";
+  assert.ok(ALONE[date], `${date}: a rounding alone, for what?`);
+  return `Cash rounding · ${ALONE[date]}`;
+};
 const expectedPlanView = (d: Drop) => {
   const id = idsOf(d);
   return d.acts.map((a) => {
@@ -117,7 +124,7 @@ const expectedPlanView = (d: Drop) => {
     if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
     return {
       date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), rowDate: `${a.date}T09:00:${String(a.order).padStart(2, "0")}+05:30`, type: a.type, subtype: a.subtype, isExternal: a.isExternal,
-      amount, comment, description: a.rounding !== undefined ? "Cash rounding" : undefined, recordId: id(a), status: a.status!,
+      amount, comment, description: a.rounding !== undefined ? roundingTitle(d, a.date) : undefined, recordId: id(a), status: a.status!,
     };
   });
 };

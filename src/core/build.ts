@@ -84,6 +84,8 @@ export interface BuiltActivity {
   cashDate: LocalDate;
   /** Index into BuildResult.trades for trades and STT. */
   trade?: number;
+  /** A rounding alone on its date: the earlier trades it's for, as its title says ("sales of 19/11/2026"). */
+  settles?: string;
   /**
    * Where it came from: the Transaction Statement row (trades, STT) or Bank Book row (deposits); for
    * a rounding, the Bank Book row whose Balance it snaps to (the day's last).
