@@ -403,6 +403,8 @@ function MappingRow({ deps, row, block, blocked, notChecked, off, hidden, filter
   const reviewFix = async (option: ListingOption) => {
     const before = expected.current;
     if (!before || !canOpen()) return;
+    // Continue is a new focus action, whatever ended the one that opened the card: the guide takes the picker's place.
+    if (!preview) startFocusRequest();
     const { active, finish, signal, turnSignal } = startRead();
     setCard((c) => ({ ...c, searching: true, problem: undefined }));
     try {
@@ -572,15 +574,16 @@ function MappingRow({ deps, row, block, blocked, notChecked, off, hidden, filter
               )}
               {phase === "open" && !preview && (
                 <div className="flex flex-col gap-2">
-                  {steps === "archived" && <p className="pt-2 text-sm">{TEXT.changeArchived}</p>}
-                  {/* An archived account to review is found first, whatever else the listing has. */}
-                  {(steps === "imported" || (steps && locked)) && (
-                    <div className="flex flex-col gap-1 pt-2 text-sm">
+                  {steps && <div id={`change-steps-${isin}`} className="flex flex-col gap-2 pt-2 text-sm">
+                    {steps === "archived" && <p>{TEXT.changeArchived}</p>}
+                    {/* An archived account to review is found first, whatever else the listing has. */}
+                    {(steps === "imported" || locked) && <>
                       <p className="font-medium">{TEXT.changeSteps(listing.symbol)}</p>
                       <ol className="list-decimal ps-5">{TEXT.changeStepList.map((step) => <li key={step}>{step}</li>)}</ol>
-                    </div>
-                  )}
+                    </>}
+                  </div>}
                   <ListingCard
+                    describedBy={steps && `change-steps-${isin}`}
                     isin={isin}
                     name={listing.symbol}
                     currentListing={listing}

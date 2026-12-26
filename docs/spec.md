@@ -1796,8 +1796,7 @@ Step 8's reading of the page:
   account, whatever rows a later read adds or drops around it. Account and listing results can
   appear at different times. After 30 seconds without an account or mapping result, or on a rejected
   read, the affected section clears its rows. Below the accounts is the confirmed
-  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange, ISIN and an
-  unlabeled Actions column. It starts in ascending Ticker order. Press a column label to sort
+  listings table (§5, the `isins` index's mappings), with Ticker, Name, Exchange and ISIN. It starts in ascending Ticker order. Press a column label to sort
   ascending, descending, then off: off returns to ticker ascending, then ISIN. A new column
   starts ascending; only one sort is active. The Ticker menu also sorts by status; its header then shows Status and its direction. The table
   can scroll sideways in a narrow view and uses Wealthfolio's native header band, hover and borders.

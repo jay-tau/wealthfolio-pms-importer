@@ -133,9 +133,9 @@ Click a heading to sort ascending, descending, then back to ticker order (ISIN b
 **▾** beside each heading opens search, checkboxes with counts, **Select all** (search results when
 searching) and **Clear filter**.
 The Ticker menu also sorts and filters by status; the Ticker header shows Status while that sort is active. Filters combine across columns and show removable
-chips and **N of M listings**; **Clear all filters** resets them. An open Change or Fix card stays
-visible. Change and Fix results, including a reason they cannot open, stay visible even when a filter
-hides their row. Sort and filters stay through Refresh but reset when you leave the page. A
+chips and **N of M listings**; **Clear all filters** resets them. An open listing card stays
+visible. What a change came to, including a reason it cannot open, stays visible even when a filter
+hides its row. Sort and filters stay through Refresh but reset when you leave the page. A
 selected value that disappears stays checked with count zero until cleared; Select all includes it.
 Deselecting the last value keeps the filter even when no listings remain. A refusal stays if its
 listing is missing, but clears if a different listing returns for that ISIN.
