@@ -206,6 +206,42 @@ test("Start over: accounts that change while they're read stop it before any his
   }
 });
 
+test("Start over: everything is asked again before each further account's history, and only the records it read go", async () => {
+  const twoSaved = async () => {
+    const f = await imported();
+    f.deleteImports(f.id);
+    const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
+    f.host.storage.set(accountKey(other.id), f.host.storage.get(accountKey(f.id))!);
+    const [first, second] = [f.id, other.id];
+    return { f, first, second, review: (await reviewStartOver(f.deps))! };
+  };
+  const whole = await twoSaved();
+  assert.deepEqual(await startOver(whole.f.deps, whole.review), { kind: "done", cleared: 3 });
+  assert.deepEqual(kept(whole.f.host), [INDEX_KEY]);
+  const staged = serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } });
+  for (const change of ["activity elsewhere", "saved again", "staged at the last moment"] as const) {
+    const { f, first, second, review } = await twoSaved();
+    const third = f.host.addAccount({ name: "EXAMPLE THIRD" });
+    let done = false;
+    let recordReads = 0;
+    f.host.hooks.push((e) => {
+      if (done) return;
+      if (change === "staged at the last moment") {
+        // The first account's record: read twice by the pass, then by Forget, which finds another tab's.
+        if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(first) && ++recordReads === 3) { done = true; f.host.storage.set(accountKey(first), staged); }
+      } else if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(first)) {
+        done = true;
+        if (change === "activity elsewhere") f.host.addForeignRow(third.id, { sourceRecordId: "addon:pms-importer:example-moved" });
+        else f.host.storage.set(accountKey(first), staged);
+      }
+    });
+    assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: change === "activity elsewhere" ? "activities-remain" : "changed", cleared: 0 }, change);
+    assert.equal(done, true, change);
+    assert.equal(f.host.storage.has(accountKey(second)), true, `${change}: the second account keeps its history`);
+    if (change !== "activity elsewhere") assert.equal(f.host.storage.get(accountKey(first)), staged, `${change}: the other tab's record stays`);
+  }
+});
+
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {
   const f = await imported();
   f.deleteImports(f.id);
@@ -237,16 +273,18 @@ test("Start over: stopped at any call, it counts what it cleared, and pressing i
     const label = `${phase} ${at}`;
     const left = [IND, POW, ETF].filter((isin) => host.storage.has(listingKey(isin)));
     assert.equal(first.cleared, 3 - left.length, label);
-    // Said to be done only when it is, whatever reply was lost; and not done, there's something left for Settings to offer it for.
+    // Said to be done only when it is, whatever reply was lost; and not done, there's something left for Settings to offer
+    // it for, or it says that all shown is clear and only the last look failed.
     const history = host.storage.has(accountKey(f.id));
-    assert.equal(first.kind === "done", left.length === 0 && !history, `${label}: ${first.kind}`);
+    const unchecked = first.kind === "stopped" && first.reason === "unchecked";
+    assert.equal(first.kind === "done" || unchecked, left.length === 0 && !history, `${label}: ${first.kind}`);
     for (const isin of left) await readListing(host, isin);
     const w = { ...f.w, host, deps };
     assert.equal((await reviewed(restart(w).deps)).kind, "done", label);
     for (const key of kept(host)) assert.ok(key === INDEX_KEY || /^(listing|asset|listing-name|interval):/.test(key), `${label}: ${key} is left`);
     assert.equal((await firstRunState(deps, inception())).listingQuestions.length, 3, label);
   }
-  assert.deepEqual([...kinds].sort(), ["account", "done", "failed"]);
+  assert.deepEqual([...kinds].sort(), ["account", "done", "failed", "stopped"]);
 });
 
 test("Start over: what another tab or Wealthfolio changes meanwhile stops it before the next listing", async () => {

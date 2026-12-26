@@ -25,7 +25,7 @@ import { LISTINGS_LOCK, accountsChanged, assetOwnerKey, listingKey, listingNameK
 import { isAddonRow } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { readRecord, storageDelete, storageRead } from "./storage.ts";
+import { type RecordRead, readRecord, storageDelete, storageRead } from "./storage.ts";
 
 type Named = Pick<HostAccount, "id" | "name">;
 export interface StartOverReview {
@@ -36,8 +36,11 @@ export interface StartOverReview {
   /** The confirmed listings, as saved: one the add-on can't read is cleared like the rest. */
   listings: { isin: string; text: string }[];
 }
-/** Why it stopped: the user's to clear up first, or something that changed since the screen's reading. */
-export type StartOverStop = "activities-remain" | "archived" | "unprovable" | "changed";
+/**
+ * Why it stopped: the user's to clear up first, or something that changed since the screen's reading.
+ * "unchecked": what was shown is clear, but whether another tab confirmed a listing meanwhile couldn't be read.
+ */
+export type StartOverStop = "activities-remain" | "archived" | "unprovable" | "changed" | "unchecked";
 export type StartOverOutcome = { /** How many listings it cleared. */ cleared: number } & (
   | { kind: "done" }
   | { kind: "stopped"; reason: StartOverStop }
@@ -66,7 +69,7 @@ type Stopped = { kind: "stopped"; reason: StartOverStop } | { kind: "account"; n
  * wouldn't refuse at once. That's asked right before its activities are read, so an import that may still land has
  * had its time, and what it landed is seen; and the accounts and their records are read once more at the end, unchanged.
  */
-async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<StartOverReview | Stopped> {
+async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<(StartOverReview & { records: ReadonlyMap<string, RecordRead> }) | Stopped> {
   const { host } = deps;
   signal?.throwIfAborted();
   const list = await readAccounts(host);
@@ -75,12 +78,12 @@ async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): P
   const accounts = [];
   const scanned = new Set<string>();
   const saved = new Set<string>();
-  const records = new Map<string, string>();
+  const records = new Map<string, RecordRead>();
   for (const account of list.accounts) {
     signal?.throwIfAborted();
     const record = await readRecord(host, account.id, deps);
     signal?.throwIfAborted();
-    records.set(account.id, JSON.stringify(record));
+    records.set(account.id, record);
     if (record.kind !== "none") {
       saved.add(account.id);
       const outcome = !final ? undefined : isHidden(account) ? HIDDEN : mayStillLand(deps, account.id, record);
@@ -94,7 +97,7 @@ async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): P
     if (saved.has(account.id) || count > 0) accounts.push({ ...named(account), count });
   }
   signal?.throwIfAborted();
-  const review = { accounts, archived: archivedOf(list), listings: await readSaved(host, signal) };
+  const review = { accounts, archived: archivedOf(list), listings: await readSaved(host, signal), records };
   if (!final) return review;
   const after = await readAccounts(host);
   if (after.unusable > 0) return { kind: "stopped", reason: "unprovable" };
@@ -107,7 +110,7 @@ async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): P
     const record = await readRecord(host, id, deps);
     const outcome = record.kind === "none" ? undefined : mayStillLand(deps, id, record);
     if (outcome) return { kind: "account", name, outcome };
-    if (JSON.stringify(record) !== records.get(id)) return { kind: "stopped", reason: "changed" };
+    if (!same(record, records.get(id))) return { kind: "stopped", reason: "changed" };
   }
   return review;
 }
@@ -118,21 +121,32 @@ const isHidden = ({ isArchived, isActive }: HostAccount) => isArchived || !isAct
 /** Read-only. Undefined when what's left can't be shown: Wealthfolio listed an account the add-on can't read. */
 export async function reviewStartOver(deps: HostDeps, signal?: AbortSignal): Promise<StartOverReview | undefined> {
   const left = await readLeft(deps, false, signal);
-  return "kind" in left ? undefined : left;
+  if ("kind" in left) return undefined;
+  const { accounts, archived, listings } = left;
+  return { accounts, archived, listings };
 }
 
 /** Clears what `review` showed; the user has said that its archived accounts hold none of the add-on's activities. */
 export async function startOver(deps: HostDeps, review: StartOverReview): Promise<StartOverOutcome> {
   let cleared = 0;
   try {
-    // No history goes unless every one can, and nothing imported is left anywhere.
-    const now = await readLeft(deps, true);
-    if ("kind" in now) return { ...now, cleared };
-    if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
-    if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
-    if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
-    for (const { id, name } of now.accounts) {
-      const outcome = await forgetAccount(deps, id);
+    // No history goes unless every one left can, and nothing imported is left in any account: asked before each.
+    let approved: { id: string; name: string; record: RecordRead | undefined }[] | undefined;
+    for (;;) {
+      const now = await readLeft(deps, true);
+      if ("kind" in now) return { ...now, cleared };
+      if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
+      if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
+      if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
+      const left = now.accounts.map(({ id, name }) => ({ id, name, record: now.records.get(id) }));
+      // Only the histories the first pass found are cleared: one saved since is another tab's.
+      if (approved && !same(left, approved)) return { kind: "stopped", reason: "changed", cleared };
+      const [next, ...rest] = left;
+      if (!next) break;
+      approved = rest;
+      const { id, name, record } = next;
+      const outcome = await forgetAccount(deps, id, { expected: record });
+      if (outcome.kind === "stopped") return { kind: "stopped", reason: "changed", cleared };
       // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
       if (outcome.kind === "activities-remain") return { kind: "stopped", reason: "activities-remain", cleared };
       const gone = outcome.kind === "forgotten" || outcome.kind === "nothing" || (outcome.kind === "failed" && outcome.recordState === "gone");
@@ -181,8 +195,9 @@ async function clearListings(deps: HostDeps, { archived, listings }: StartOverRe
     onCleared();
     await tidy(host, isin, text);
   }
-  // Confirmed meanwhile by another tab, a listing stays, and it says so. (What was shown is clear, even if this can't be read.)
-  return (await readSaved(host).catch(() => [])).length > 0 ? "changed" : undefined;
+  // Confirmed meanwhile by another tab, a listing stays, and it says so, or that it couldn't look.
+  const left = await readSaved(host).catch(() => undefined);
+  return !left ? "unchecked" : left.length > 0 ? "changed" : undefined;
 }
 
 /** What's left of a cleared listing: each key goes while it's still this ISIN's and the listing is still gone. Nothing reads one that stays. */

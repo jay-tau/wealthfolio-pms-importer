@@ -1140,7 +1140,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
         })}
       </div>}
       {!listingsFailed && mappings.some((row) => row.locked) && <p className="text-sm text-muted-foreground">{TEXT.listingPriceHelp}</p>}
-      <StartOver deps={deps} off={off} saved={Boolean(rows?.length || base?.mappings.length || listingsFailed)} seen={seen} run={startOverTurn} />
+      <StartOver deps={deps} off={off} saved={Boolean(rows?.length || base?.mappings.length || listingsFailed)} reading={base} seen={seen} run={startOverTurn} />
     </section>
   );
 }

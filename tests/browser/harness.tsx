@@ -394,6 +394,21 @@ const harness = {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
   enrichAssets: () => host.enrichAssets(),
+  /** Once every mapping is gone, the index read after Start over's own last look fails: Settings' refresh. */
+  failIndexReadAfterStartOver() {
+    let reads = 0;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name !== "storageGet" || phase !== "before" || args[0] !== INDEX_KEY || [...host.storage.keys()].some((key) => key.startsWith("isin:"))) return;
+      if (++reads === 2) throw new Error("unreachable");
+    });
+  },
+  /** Another tab confirms a listing. */
+  confirmElsewhere(isin: string, symbol: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify([...new Set([...index, isin])].sort()));
+    host.storage.set(listingOwnerKey("XNSE", symbol), isin);
+    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+  },
   /** The nth mapping deleted from now isn't: the call fails first. */
   failNthDelete(nth: number) {
     let n = 0;

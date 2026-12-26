@@ -7,13 +7,15 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { START_OVER, plural } from "./texts.ts";
 import { startOverText } from "./view.ts";
 
-export function StartOver({ deps, off, saved, seen, run }: {
+export function StartOver({ deps, off, saved, reading: settingsReading, seen, run }: {
   deps: HostDeps;
   /** The page or Settings is busy. */
   off: boolean;
   /** There's something saved to clear, or something saved that can't be listed. */
   saved: boolean;
-  /** What Settings last read, and the drop shown: another, and what the panel says is read again. */
+  /** Settings' latest whole reading of its lists: another each time it succeeds. */
+  reading: unknown;
+  /** Settings' latest attempt to read, and the drop shown: another, and what the panel says is read again. */
   seen: unknown;
   /** Runs it in the page's write turn; undefined when the turn is taken. */
   run: (clear: () => Promise<StartOverOutcome>) => Promise<StartOverOutcome | undefined>;
@@ -36,8 +38,11 @@ export function StartOver({ deps, off, saved, seen, run }: {
     (open ? panel : said ? outcome : button).current?.focus();
   }, [open, review, said]);
   useLayoutEffect(() => () => reading.current?.abort(), []);
-  // Saved again since (an import, a listing confirmed), "cleared" no longer holds.
-  useLayoutEffect(() => { if (saved) setSaid((was) => was?.ok ? undefined : was); }, [saved]);
+  // Once Settings has read its lists again and something is saved (an import, a listing confirmed), "cleared" no longer holds.
+  // (Not while it still shows what it read before the clearing.)
+  const savedNow = useRef(saved);
+  useLayoutEffect(() => { savedNow.current = saved; });
+  useLayoutEffect(() => { if (savedNow.current) setSaid((was) => was?.ok ? undefined : was); }, [settingsReading]);
 
   const read = useCallback(async () => {
     reading.current?.abort();

@@ -218,7 +218,7 @@ test("texts: durations, days, and every outcome of Forget and release in fixed w
   for (const [o, want] of release) assert.equal(releaseText(o), want);
   const over: [StartOverOutcome, string][] = [
     [{ kind: "done", cleared: 3 }, START_OVER_OUTCOMES.done],
-    ...(["activities-remain", "archived", "unprovable", "changed"] as const).map((reason): [StartOverOutcome, string] => [{ kind: "stopped", reason, cleared: 0 }, START_OVER_OUTCOMES.stopped[reason]]),
+    ...(["activities-remain", "archived", "unprovable", "changed", "unchecked"] as const).map((reason): [StartOverOutcome, string] => [{ kind: "stopped", reason, cleared: 0 }, START_OVER_OUTCOMES.stopped[reason]]),
     [{ kind: "account", name: "Example PMS", outcome: { kind: "account-hidden" }, cleared: 0 }, `Example PMS: ${FORGET_OUTCOMES.accountHidden}`],
     [{ kind: "failed", error, cleared: 1 }, `${error.message} Press Start over again to finish.`],
   ];

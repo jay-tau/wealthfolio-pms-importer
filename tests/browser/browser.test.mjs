@@ -5107,6 +5107,26 @@ test("browser listings: Start over is there for saved listings the add-on can't 
   assert.equal(await frame.getByText("Couldn't read the confirmed listings.").count(), 0);
 });
 
+test("browser listings: Start over's \"cleared\" goes once Settings reads something saved again, though its own refresh failed", { skip }, async () => {
+  await reset();
+  await check(S01(), "cleared notice: first run");
+  // Settings' read of the listings right after the clearing fails, so it still shows what it had.
+  await h(() => window.harness.failIndexReadAfterStartOver());
+  await button("Start over…").click();
+  await button("Clear everything").click();
+  const notice = frame.locator('[data-start-over-outcome="done"]');
+  await notice.waitFor();
+  await frame.getByText("Couldn't read the confirmed listings.").waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await notice.count(), 1);
+  // Another tab confirms a listing; Refresh finds it.
+  await h((isin) => window.harness.confirmElsewhere(isin, "EXIND"), ISIN.IND);
+  await button("Refresh").click();
+  await frame.getByText("Couldn't read the confirmed listings.").waitFor({ state: "detached" });
+  await mappingRow(ISIN.IND).first().waitFor();
+  assert.equal(await notice.count(), 0);
+});
+
 test("browser listings: a Start over that fails part of the way says so, and pressed again clears the rest", { skip }, async () => {
   await reset();
   await check(S01(), "partial start over: first run");

@@ -90,10 +90,11 @@ async function visibleActivities(host: HostPort, accountId: string): Promise<unk
   return (await visible(host, accountId)) ? rows : undefined;
 }
 
-export function forgetAccount(deps: HostDeps, accountId: string, { refuseBatch = false } = {}): Promise<ForgetOutcome> {
+/** `expected`: the record the caller approved, as it read it; any other stops it before anything is written. */
+export function forgetAccount(deps: HostDeps, accountId: string, { refuseBatch = false, expected }: { refuseBatch?: boolean; expected?: RecordRead } = {}): Promise<ForgetOutcome> {
   return deps.locks.run(accountLockKey(accountId), async () => {
     try {
-      return await forget(deps, accountId, refuseBatch);
+      return await forget(deps, accountId, refuseBatch, expected);
     } catch (e) {
       return { kind: "failed", error: asHostError(e, "forget") };
     }
@@ -117,11 +118,12 @@ export function mayStillLand(deps: HostDeps, accountId: string, first: RecordRea
   return undefined;
 }
 
-async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean): Promise<ForgetOutcome> {
+async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean, expected: RecordRead | undefined): Promise<ForgetOutcome> {
   const { host } = deps;
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const first = await readRecord(host, accountId, deps);
   if (first.kind === "none") return { kind: "nothing" };
+  if (expected && JSON.stringify(first) !== JSON.stringify(expected)) return { kind: "stopped", reason: "record-changed" };
   // The hold first: the activities that prove nothing is left are read only once an unsettled
   // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
   // hold assumes its writes are done by then, spec §7.2).

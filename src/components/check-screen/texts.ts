@@ -251,6 +251,7 @@ export const START_OVER_OUTCOMES = {
     "activities-remain": "An account has activities from this add-on again, so it stopped. Press Start over again before you delete any: it names the account, and what else a deletion takes with it.",
     archived: "The archived accounts changed, so it stopped. Press Start over again to check them.",
     unprovable: "Wealthfolio listed an account the add-on can't read, so it can't show that nothing is left. It stopped.",
+    unchecked: "Everything shown was cleared, but the add-on couldn't check whether another tab confirmed a listing meanwhile. If one is left, it's listed above after a Refresh.",
     changed: "Something it was about to clear changed meanwhile (perhaps in another tab), so it stopped. Press Start over again to check what's left.",
   },
   account: (name: string, why: string) => `${name}: ${why}`,

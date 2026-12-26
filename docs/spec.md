@@ -1617,14 +1617,14 @@ is read again whenever Settings reads its lists again or another drop is shown, 
 **Clear everything** takes the page's write turn and reads all of that again: no add-on activity left, and the archived accounts and the listings the
 ones shown. Every account with a record must also be one Forget wouldn't refuse at once: active, not
 archived, and, asked right before its activities are read, with no import that may still land. The accounts and their records are read once more at the end and must be the same.
-Only then does it forget the first. On the listings' queue it then deletes each `isin:` mapping it showed, one
+Only then does it forget the first, and only while its record is the one just read. All of that is read again before each further account's. On the listings' queue it then deletes each `isin:` mapping it showed, one
 at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means
 another tab began an import), their activities, none the add-on's, the accounts again, then the index, still naming the ISIN, and the mapping re-read, still
 the same text. A mapping the add-on can't read is cleared the same way. Then go the listing's name and owner keys, each while it still names that ISIN and the
 mapping is still gone; one that can't be deleted stays, unread (§5). The index keeps its ISINs: one without a mapping
 isn't listed, and another tab may be confirming it. An interruption at any call leaves nothing to repair, and pressing
 Start over again clears the rest. A delete whose reply is lost counts if the key is gone. The outcome says what stopped it; a listing another tab
-confirmed meanwhile stays, and stops it. Once it's done, the page's files go too, as Clear
+confirmed meanwhile stays, and stops it; if that can't be read at the end, it says so, and doesn't count as done. Once it's done, the page's files go too, as Clear
 all does: they were checked against what's gone.
 
 ## 8. User flow and check screen
