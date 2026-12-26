@@ -32,10 +32,11 @@ export const STORAGE_KEY = new RegExp(`^[A-Za-z0-9_.:-]{1,${MAX_STORAGE_KEY_LENG
 /** The account chosen for a client, by the drop's fingerprint (spec §8 step 2). */
 export const clientKey = (fingerprint: string) => `client:${fingerprint}`;
 
-/** A storage write, refused here when Wealthfolio would refuse it. */
-export async function storageWrite(host: HostPort, key: string, value: string): Promise<void> {
+/** A storage write, refused here when Wealthfolio would refuse it. `onWrite` is called right before it's sent. */
+export async function storageWrite(host: HostPort, key: string, value: string, onWrite?: () => void): Promise<void> {
   if (!STORAGE_KEY.test(key)) throw new HostError("storage-key");
   if (storagePayloadBytes(key, value) > STORAGE_PAYLOAD_LIMIT) throw new HostError("storage-limit");
+  onWrite?.();
   try {
     await host.storageSet(key, value);
   } catch (e) {

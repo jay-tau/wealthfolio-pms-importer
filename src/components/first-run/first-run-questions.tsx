@@ -22,7 +22,7 @@ import {
 } from "../../host/index.ts";
 import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
-import { LateCancel } from "./late-cancel.tsx";
+import { CancelRead, useLateRead } from "./late-cancel.tsx";
 import { Fold } from "./fold.tsx";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { MatchList, type MatchRow } from "./match-list.tsx";
@@ -159,6 +159,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [stale, setStale] = useState(false);
   /** A read in flight: one at a time. */
   const [reading, setReading] = useState(false);
+  /** The latest read's number. */
+  const [readNumber, setReadNumber] = useState(0);
+  const lateRead = useLateRead(reading ? readNumber : undefined);
   /**
    * A create for this client that may still land (the host layer's createPending, kept with the
    * page's lock queue): Create stays off across reads until reconcileCreate settles it.
@@ -272,6 +275,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     resolvedAccount.current = undefined;
     const mine = ++epoch.current;
     setReading(true);
+    setReadNumber(mine);
     let cancelled = false;
     let stop!: () => void;
     const stopped = new Promise<undefined>((resolve) => {
@@ -549,8 +553,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           : { ok: false, reason: "changed" } as const;
       if (!result.ok) {
         refusal = CONFIRM_REFUSED[result.reason];
-        setSent((before) => new Map([...before].filter(([sent]) => sent !== isin)));
-        unsend();
+        // Refused after its mapping was written (its owner changed since, say): as with a lost reply, what storage has decides.
+        lostReply = wrote;
+        if (!wrote) unsend();
       }
       else {
         confirmed = result.listing;
@@ -640,7 +645,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   /** The card being confirmed, once storage no longer asks for it. */
   const kept = closing && !closing.line && !isAsked(closing.question.isin) ? closing : undefined;
   const cardQuestions = [...listingQuestions.filter((q) => !isListed(q)), ...(kept ? [kept.question] : [])].sort(byIsin);
-  /** The line being confirmed: it stays, whatever a read finds meanwhile, until its answer is settled. */
+  /** The line being confirmed: it stays until its answer is settled, unless a read finds it a mapping of another kind, which gets a card to settle. */
   const saving = batch?.line ?? (closing?.saving && closing.line ? { question: closing.question, option: closing.line } : undefined);
   const settled = [...sent.values(), ...(saving && !sent.has(saving.question.isin) ? [saving] : [])].map(({ question }) => question);
   const listed = [...listingQuestions.filter(isListed), ...settled.filter(({ isin }) => !isAsked(isin))].sort(byIsin);
@@ -726,7 +731,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           pick={card.pick}
           progress={saving && <>
             <span role="status" className="text-muted-foreground text-sm">{SAVING}</span>
-            {reading && <LateCancel onCancel={cancelLookup} />}
+            {lateRead && <CancelRead onCancel={cancelLookup} />}
           </>}
           {...(problem ? { problem } : {})}
           onSearch={(text) => {
@@ -767,8 +772,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       children: opened.has(isin) && listingCard(q, true),
     };
   });
-  /** What's being confirmed shows its own Cancel: but a read can find it on another listing meanwhile, and its line goes. */
-  const savingInView = closing?.saving === true && (!closing.line || opened.has(closing.question.isin));
+  /** What's being confirmed shows its own Cancel, while its card or its open line is there: a read can move it, or take it away. */
+  const savingInView = closing?.saving === true && [...cardQuestions, ...rows.filter(({ open }) => open)].some(({ isin }) => isin === closing.question.isin);
   const toMatch = renderedMatches.length;
   const counted = batch
     ? batch.stopping ? STOPPING : batch.done < batch.total ? confirmingListing(batch.done + 1, batch.total) : listingsConfirmed(batch.total)
@@ -780,7 +785,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   return (
     <div className="flex flex-col gap-4">
       <span role="status" className="sr-only">{batchSaid}</span>
-      {reading && !batch && !savingInView && <LateCancel onCancel={cancelLookup} />}
+      {lateRead && !batch && !savingInView && <CancelRead onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {orphanRefusal &&
         <p role="alert" className="text-destructive text-sm">{orphanRefusal.text}{" "}

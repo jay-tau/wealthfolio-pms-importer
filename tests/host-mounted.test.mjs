@@ -3113,6 +3113,44 @@ test("mounted: a confirmation that failed before it wrote anything doesn't count
   }
 });
 
+test("mounted: a confirmation refused after its mapping was written is settled by what storage has", { skip }, async () => {
+  for (const kept of [true, false]) {
+    const { p, errors, quiet } = await page({ lines: "closed" });
+    await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+    await searched(p, 1);
+    await p.evaluate(([isin, kept]) => {
+      const { host } = window.harness;
+      let done = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (done || name !== "storageSet" || phase !== "after" || args[0] !== "isin:" + isin) return;
+        done = true;
+        // As it's written, another tab takes the listing's owner key (this ISIN's mapping still has it), or the mapping goes too.
+        host.storage.set("isin:INE000W01016", JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+        host.storage.set("listing:584e5345:4558494e44", "INE000W01016");
+        host.hooks.push((e) => {
+          // Right after the refusal, the other tab gives it back.
+          if (e.name !== "listAccounts" || e.phase !== "before") return;
+          host.storage.delete("isin:INE000W01016");
+          if (kept) host.storage.set("listing:584e5345:4558494e44", isin);
+          else { host.storage.delete("listing:584e5345:4558494e44"); host.storage.delete("isin:" + isin); }
+        });
+      });
+    }, [IND[1], kept]);
+    await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
+    await p.getByRole("button", { name: "Confirm this listing" }).click();
+    if (kept) {
+      await ticked(p, IND[1]).waitFor();
+      assert.equal(await p.getByRole("alert").count(), 0);
+    } else {
+      await p.getByRole("alert").getByText(/^Something this confirmation depends on changed/).first().waitFor();
+      assert.deepEqual(await states(p), ["matched"]);
+    }
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  }
+});
+
 test("mounted: Cancel stays in reach when the line being confirmed goes while the read runs on", { skip }, async () => {
   const { p, errors, quiet } = await page({ lines: "closed" });
   await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
@@ -3128,7 +3166,10 @@ test("mounted: Cancel stays in reach when the line being confirmed goes while th
   }, IND[1]);
   await line(p, IND[1]).getByRole("button", { name: "Confirm this listing" }).click();
   await p.waitForFunction(() => window.releaseHung);
-  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  const cancel = p.getByRole("button", { name: "Cancel", exact: true });
+  await cancel.waitFor();
+  assert.equal(await cancel.count(), 1);
+  await cancel.click();
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.evaluate(() => window.releaseHung());
   await quiet();
@@ -3161,7 +3202,7 @@ test("mounted: a line closing as a read gives it a repair card is a plain match 
     window.harness.host.storage.set("isin:" + isin, JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
     void window.harness.reloadFirstRun();
   }, IND[1]);
-  await p.getByRole("button", { name: "Repair EXIND on NSE" }).waitFor();
+  await p.getByRole("button", { name: "Repair EXIND on NSE", disabled: false }).waitFor();
   assert.equal(await timesAsked(p, IND[1]), 1);
   const gone = () => p.evaluate((isin) => { window.harness.host.storage.delete("isin:" + isin); void window.harness.reloadFirstRun(); }, IND[1]);
   await gone();
@@ -3174,7 +3215,8 @@ test("mounted: a line closing as a read gives it a repair card is a plain match 
       if (confirm) [...document.querySelectorAll("[data-match-row] button")].find((b) => b.textContent === "Confirm this listing").click();
       else void window.harness.reloadFirstRun();
     }, [IND[1], confirm]);
-    await p.getByRole("button", { name: "Repair EXIND on NSE" }).waitFor();
+    // (Once that's settled: a read started in the middle of an answer isn't one the page makes.)
+    await p.getByRole("button", { name: "Repair EXIND on NSE", disabled: false }).waitFor();
     await gone();
     await p.getByRole("button", { name: "Confirm all 4", disabled: false }).waitFor();
     assert.equal(await line(p, IND[1]).locator("[data-listing-card]").count(), 0, "it isn't open");
@@ -3314,6 +3356,7 @@ for (const external of [false, true]) {
     else await p.getByRole("button", { name: "Repair EXPOW on BSE" }).click();
     await asked(p, "INE000Y01012").waitFor({ state: "detached" });
     await asked(p, external ? "INE000W01016" : "INE000X01014").waitFor();
+    if (external) await ticked(p, "INE000X01014").waitFor();
     await p.evaluate(async () => {
       window.releasePowerDiscovery();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -3411,6 +3454,7 @@ test("mounted: reopening a question starts a new lookup and discards the old res
   await p.waitForFunction(() => window.powerSearches === 1 && document.querySelectorAll("input[type=radio]:checked").length === 2);
   await p.getByRole("button", { name: "Confirm this listing" }).first().click();
   for (const isin of ["INE000Y01012", "INE000X01014"]) await asked(p, isin).waitFor({ state: "detached" });
+  await ticked(p, "INE000X01014").waitFor();
   await p.getByRole("button", { name: "Confirm this listing" }).click();
   await p.getByRole("button", { name: "Repair EXPOW on NSE" }).waitFor();
   await p.waitForFunction(() => window.powerSearches === 2);
