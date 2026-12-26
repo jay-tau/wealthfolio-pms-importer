@@ -525,7 +525,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     if (approved) approvedListings.current.set(isin, approved);
     else approvedListings.current.delete(isin);
     // Sent once its mapping is about to be written: a failure before that wrote nothing.
-    const markSent = () => { if (listed && option) setSent((before) => new Map(before).set(isin, { question, option, saved: false })); };
+    let wrote = false;
+    const markSent = () => {
+      wrote = true;
+      if (listed && option) setSent((before) => new Map(before).set(isin, { question, option, saved: false }));
+    };
+    /** Nothing was saved from here: its line, if open, is open as before. */
+    const unsend = () => setOpened((before) => { const { sent, ...line } = before.get(isin) ?? { search: 0 }; return sent ? new Map(before).set(isin, line) : before; });
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal: undefined } }));
     setListingRefusal(undefined);
     let lostReply = false;
@@ -544,6 +550,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       if (!result.ok) {
         refusal = CONFIRM_REFUSED[result.reason];
         setSent((before) => new Map([...before].filter(([sent]) => sent !== isin)));
+        unsend();
       }
       else {
         confirmed = result.listing;
@@ -553,6 +560,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       }
     } catch (error) {
       lostReply = true;
+      if (!wrote) unsend();
       refusal = problemText(error);
     }
     if (batch && confirmed && !retired.current && isCurrent?.() !== false) {
@@ -595,7 +603,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
     // Counted once storage shows it, as its tick is, even if the batch can't go on from here: but not one it was refused, which another tab saved.
-    const stored = refreshed === "read-failed" || !(confirmed || lostReply) ? undefined : reconciledListings.current?.[isin];
+    const stored = refreshed === "read-failed" || !(confirmed || (lostReply && wrote)) ? undefined : reconciledListings.current?.[isin];
     if (batch && approved && stored && sameListing(stored, approved) && !currentQuestions.current.some((question) => question.isin === isin)) {
       const done = batchDone.current = (batchDone.current ?? 0) + 1;
       setBatch((b) => b && { ...b, done });
@@ -759,6 +767,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       children: opened.has(isin) && listingCard(q, true),
     };
   });
+  /** What's being confirmed shows its own Cancel: but a read can find it on another listing meanwhile, and its line goes. */
+  const savingInView = closing?.saving === true && (!closing.line || opened.has(closing.question.isin));
   const toMatch = renderedMatches.length;
   const counted = batch
     ? batch.stopping ? STOPPING : batch.done < batch.total ? confirmingListing(batch.done + 1, batch.total) : listingsConfirmed(batch.total)
@@ -770,7 +780,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   return (
     <div className="flex flex-col gap-4">
       <span role="status" className="sr-only">{batchSaid}</span>
-      {reading && !batch && !closing?.saving && <LateCancel onCancel={cancelLookup} />}
+      {reading && !batch && !savingInView && <LateCancel onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {orphanRefusal &&
         <p role="alert" className="text-destructive text-sm">{orphanRefusal.text}{" "}

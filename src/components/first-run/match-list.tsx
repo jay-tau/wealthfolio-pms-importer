@@ -46,7 +46,10 @@ function useLate(running: boolean, search: number) {
   /** The search that has: another one starts its own wait at once, not a render later. */
   const [late, setLate] = useState<number>();
   useEffect(() => {
-    if (!running) return;
+    if (!running) {
+      setLate(undefined);
+      return;
+    }
     const timer = setTimeout(() => setLate(search), LATE_MS);
     return () => clearTimeout(timer);
   }, [running, search]);
@@ -85,17 +88,17 @@ function Row({ row: { isin, name, state, option, search, problem, open, onOpen, 
           {state === "saved" ? <CircleCheck aria-hidden="true" className="size-4 text-success" />
             : state === "saving" && <LoaderCircle aria-hidden="true" className={reducedMotion() ? "size-4" : "size-4 animate-spin"} />}
         </span>
-        {/* Marked, so the tests can check that nothing else on the page carries a name or an ISIN (spec §10). */}
-        <span data-match-names className="min-w-0 gap-3" style={PAIR}>
-          <span className="flex min-w-0 flex-col">
+        {/* The names and listings are marked, so the tests can check that nothing else on the page carries one (spec §10). */}
+        <span className="min-w-0 gap-3" style={PAIR}>
+          <span data-match-names className="flex min-w-0 flex-col">
             <span className="font-medium" style={anywhere}>{name}</span>
             <span className="font-mono text-xs text-muted-foreground" style={anywhere}>{isin}</span>
           </span>
           <span className="flex min-w-0 flex-col">
-            {found ? <>
+            {found ? <span data-match-names className="flex min-w-0 flex-col">
               <span className="font-medium" style={anywhere}>{found.heading}</span>
               {found.providerName && <span className="text-xs text-muted-foreground" style={anywhere}>{found.providerName}</span>}
-            </> : <span className="text-muted-foreground">{state === "searching" ? MATCHES.searching : MATCHES.unsure}</span>}
+            </span> : <span className="text-muted-foreground">{state === "searching" ? MATCHES.searching : MATCHES.unsure}</span>}
             {state === "unsettled" && <span className="text-xs">{MATCHES.unsettled}</span>}
             {(state === "saving" || state === "saved") && <span className="sr-only">{state === "saved" ? MATCHES.saved : MATCHES.saving}</span>}
           </span>

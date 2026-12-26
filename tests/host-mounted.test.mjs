@@ -3073,6 +3073,69 @@ test("mounted: a listing another tab saved first is refused, and not counted as 
   assert.deepEqual(errors, []);
 });
 
+test("mounted: a confirmation that failed before it wrote anything doesn't count a listing another tab saved, nor leave its line open", { skip }, async () => {
+  for (const [bulk, refused] of [[true, false], [false, false], [false, true]]) {
+    const { p, errors, quiet } = await page({ lines: "closed" });
+    await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+    await searched(p, 2);
+    if (!bulk) await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
+    // Another tab saves the same listing: before the confirmation reads the mapping, which then fails, or finds it changed.
+    await p.evaluate(([isin, refused]) => {
+      const { host } = window.harness;
+      const save = () => {
+        host.storage.set("isins", JSON.stringify([isin]));
+        host.storage.set("listing:584e5345:4558494e44", isin);
+        host.storage.set("isin:" + isin, JSON.stringify({ symbol: "EXIND", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+      };
+      if (refused) return save();
+      let failed = false;
+      host.hooks.push(({ name, phase, args }) => {
+        if (failed || phase !== "before" || name !== "storageGet" || args[0] !== "isin:" + isin) return;
+        failed = true;
+        save();
+        throw new Error("unreachable");
+      });
+    }, [IND[1], refused]);
+    if (bulk) await p.getByRole("button", { name: "Confirm all 2" }).click();
+    else await line(p, IND[1]).getByRole("button", { name: "Confirm this listing" }).click();
+    await line(p, IND[1]).waitFor({ state: "detached" });
+    if (bulk) {
+      await p.waitForFunction(() => document.querySelector("[role=status].sr-only")?.textContent.startsWith("Confirmed"));
+      assert.equal(await p.locator("[role=status].sr-only").textContent(), "Confirmed 0 listings");
+    }
+    // Its mapping gone again, it's a plain match.
+    await p.evaluate((isin) => { window.harness.host.storage.delete("isin:" + isin); void window.harness.reloadFirstRun(); }, IND[1]);
+    await p.locator(`[data-match-row][data-isin="${IND[1]}"][data-state="matched"]`).waitFor();
+    assert.equal(await line(p, IND[1]).locator("[data-listing-card]").count(), 0);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors.filter((e) => !/unreachable/.test(e)), []);
+  }
+});
+
+test("mounted: Cancel stays in reach when the line being confirmed goes while the read runs on", { skip }, async () => {
+  const { p, errors, quiet } = await page({ lines: "closed" });
+  await p.evaluate(([c, a, b]) => window.harness.firstRun(c, [a, b]), [CLIENT, IND, POW]);
+  await searched(p, 2);
+  await line(p, IND[1]).getByRole("button", { name: /^Change / }).click();
+  await p.evaluate((isin) => {
+    const { host } = window.harness;
+    // Another tab saves another listing for it; then the other line's ranking hangs.
+    host.storage.set("isins", JSON.stringify([isin]));
+    host.storage.set("listing:584e5345:4558414c54", isin);
+    host.storage.set("isin:" + isin, JSON.stringify({ symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+    host.hooks.push(async ({ name, phase, args }) => { if (phase === "before" && name === "storageGet" && args[0] === "listing:584e5345:4558504f57") await new Promise((resolve) => { window.releaseHung = resolve; }); });
+  }, IND[1]);
+  await line(p, IND[1]).getByRole("button", { name: "Confirm this listing" }).click();
+  await p.waitForFunction(() => window.releaseHung);
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  await p.evaluate(() => window.releaseHung());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
 test("mounted: a confirmation that failed before it wrote anything isn't called sent", { skip }, async () => {
   const { p, errors, quiet } = await page({ lines: "closed" });
   await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
