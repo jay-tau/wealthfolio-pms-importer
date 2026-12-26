@@ -188,13 +188,14 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const currentQuestions = useRef<readonly ListingQuestion[]>([]);
 
   /**
-   * Runs a search for a card (`fresh`: a new result set, which clears the last refusal), or ranks its
+   * Runs a search for a card (`fresh`: a new result set, which clears the last refusal, unless it's
+   * "again", the automatic one a closed line goes back to), or ranks its
    * results again (not fresh: the set, its pick and the refusal stay); only the card's latest lands.
    * A ranking whose ownership reads a read landed during is ranked again before it shows, so a
    * listing another card took meanwhile never shows as free.
    */
-  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean, name: string, readCurrent?: () => boolean) => {
-    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean): Promise<boolean> => {
+  const searchFor = useCallback((isin: string, run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean | "again", name: string, readCurrent?: () => boolean) => {
+    const start = (run: (active: () => boolean) => Promise<ListingSuggestions>, fresh: boolean | "again"): Promise<boolean> => {
       const id = (latest.current.get(isin) ?? 0) + 1;
       latest.current.set(isin, id);
       const previous = settledNow.current.get(isin);
@@ -203,7 +204,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       setCards((c) => {
         const was = c[isin] ?? { searching: true, search: 0 };
         const ranking = !fresh && !was.searching;
-        return { ...c, [isin]: { ...was, searching: !ranking, ranking, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh ? { refusal: undefined } : {}) } };
+        return { ...c, [isin]: { ...was, searching: !ranking, ranking, searchProblem: undefined, search: was.search + (fresh ? 1 : 0), ...(fresh === true ? { refusal: undefined } : {}) } };
       });
       const active = () => !retired.current && isCurrent?.() !== false && readCurrent?.() !== false && latest.current.get(isin) === id;
       return run(active).then(
@@ -317,7 +318,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
         const now = fresh.listings?.[isin];
         return now !== undefined && option.listing !== undefined && sameListing(now, option.listing) && !isAsked(isin);
       }).map(([isin, line]) => [isin, { ...line, saved: true }])));
-      setOpened((before) => new Map([...before].filter(([isin]) => isAsked(isin) || confirming.current === isin)));
+      // A line whose question is gone, or has a card of its own now, isn't open: but the one just confirmed shows its results until they've folded.
+      const settling = confirming.current;
+      setOpened((before) => new Map([...before].filter(([isin]) => settling === isin || fresh.listingQuestions.some((question) => question.isin === isin && !question.mapping))));
       setState(fresh);
       const pendingName = reconcileCreate(deps.locks, fresh.fingerprint, fresh, startedAt);
       setPendingCreateName(pendingName);
@@ -405,11 +408,11 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     };
   }, []);
 
-  const searchAutomatically = useCallback((q: ListingQuestion) => {
+  const searchAutomatically = useCallback((q: ListingQuestion, fresh: true | "again" = true) => {
     void searchFor(q.isin, (active) => suggestListings(deps.host, q.isin, q.name, undefined,
       () => currentQuestions.current.find((question) => question.isin === q.isin)?.mapping,
       () => active() &&
-        currentQuestions.current.some((question) => question.isin === q.isin)), true, q.name);
+        currentQuestions.current.some((question) => question.isin === q.isin)), fresh, q.name);
   }, [deps, searchFor]);
 
   // Each card's automatic search runs once.
@@ -532,7 +535,10 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
         : latestOption && latestOption.blocked.length === 0
           ? await confirmListing(deps.host, deps.locks, isin, latestOption, deps, { mapping })
           : { ok: false, reason: "changed" } as const;
-      if (!result.ok) refusal = CONFIRM_REFUSED[result.reason];
+      if (!result.ok) {
+        refusal = CONFIRM_REFUSED[result.reason];
+        setSent((before) => new Map([...before].filter(([sent]) => sent !== isin)));
+      }
       else {
         confirmed = result.listing;
         closeCard(isin);
@@ -581,8 +587,9 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     if (batch && refreshed === "read-failed" && !refusal) refusal = pageReadProblem.current;
     setCards((current) => ({ ...current, [isin]: { ...(current[isin] ?? { search: 0, searching: true }), refusal } }));
     setListingRefusal(refusal ? { isin, text: refusal } : undefined);
-    // Counted once storage shows it, even if the batch can't go on from here.
-    if (batch && !refusal && refreshed !== "read-failed") {
+    // Counted once storage shows it, as its tick is, even if the batch can't go on from here.
+    const stored = refreshed === "read-failed" ? undefined : reconciledListings.current?.[isin];
+    if (batch && approved && stored && sameListing(stored, approved) && !currentQuestions.current.some((question) => question.isin === isin)) {
       const done = batchDone.current = (batchDone.current ?? 0) + 1;
       setBatch((b) => b && { ...b, done });
     }
@@ -592,7 +599,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     const card = cards[question.isin];
     const suggestions = rendered ? (card?.searching ? undefined : card?.suggestions) : settledNow.current.get(question.isin);
     if (!suggestions || suggestions === "searching" || suggestions.preselected === undefined ||
-      question.mapping || manualCards.has(question.isin) || opened.has(question.isin)) return [];
+      question.mapping || manualCards.has(question.isin) || opened.has(question.isin) || sent.has(question.isin)) return [];
     const option = suggestions.options[suggestions.preselected];
     return option && option.blocked.length === 0 ? [{ question, option }] : [];
   });
@@ -612,7 +619,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   if (!sorted && listingQuestions.length > 0 && listingQuestions.every(({ isin, mapping }) => mapping || cards[isin]?.suggestions)) setSorted(true);
   const isMatched = (isin: string) => renderedMatches.some(({ question }) => question.isin === isin);
   const isListed = ({ isin, mapping }: ListingQuestion) => !mapping &&
-    (opened.has(isin) || isMatched(isin) || !cards[isin]?.suggestions || (!manualCards.has(isin) && (!sorted || cards[isin].searching)));
+    (opened.has(isin) || sent.has(isin) || isMatched(isin) || !cards[isin]?.suggestions || (!manualCards.has(isin) && (!sorted || cards[isin].searching)));
   const byIsin = (a: ListingQuestion, b: ListingQuestion) => (a.isin < b.isin ? -1 : 1);
   const isAsked = (isin: string) => listingQuestions.some((q) => q.isin === isin);
   /** The card being confirmed, once storage no longer asks for it. */
@@ -639,7 +646,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     setOpened((before) => { const was = before.get(q.isin); return was ? new Map(before).set(q.isin, { ...was, closing: true }) : before; });
     setManualCards((before) => new Set([...before].filter((isin) => isin !== q.isin)));
     setCards((before) => before[q.isin] ? { ...before, [q.isin]: { ...before[q.isin], pick: undefined } } : before);
-    if (searched) searchAutomatically(q);
+    if (searched) searchAutomatically(q, "again");
   };
   const confirmAll = () => renderedMatches.length > 0 && void act(async () => {
     const approved = renderedMatches;
@@ -730,14 +737,15 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     const card = cards[isin];
     const asked = isAsked(isin);
     const isSaving = saving?.question.isin === isin;
-    // What it's confirmed as, or being confirmed as; otherwise what Confirm all would confirm it as.
-    const answer = isSaving ? saving : asked ? undefined : sent.get(isin);
+    // What it's confirmed as, being confirmed as, or was sent as; otherwise what Confirm all would confirm it as.
+    const answer = isSaving ? saving : sent.get(isin);
     const found = card?.searching ? undefined : card?.suggestions;
     const option = answer?.option ?? (found?.preselected === undefined ? undefined : found.options[found.preselected]);
     const line = opened.get(isin);
     return {
-      isin, name, option, onOpen: () => openLine(isin), onClose: () => closeLine(q), onLeave: () => { lineLeft.current = isin; },
-      state: isSaving ? "saving" : !asked ? (sent.get(isin)?.saved ? "saved" : "unsettled") : option ? "matched" : !card || card.searching ? "searching" : "unsure",
+      isin, name, option, search: card?.search ?? 0, onOpen: () => openLine(isin), onClose: () => closeLine(q), onLeave: () => { lineLeft.current = isin; },
+      // (A read that finds it still asked, or saved, settles what was sent.)
+      state: isSaving ? "saving" : sent.has(isin) ? (sent.get(isin)!.saved ? "saved" : "unsettled") : option ? "matched" : !card || card.searching ? "searching" : "unsure",
       // A question no longer asked has its refusal above the questions, with a way to dismiss it.
       problem: asked ? [card?.refusal, card?.searchProblem].filter(Boolean).join(" ") || undefined : undefined,
       open: line !== undefined && !line.closing && (asked || (isSaving && !batch)),

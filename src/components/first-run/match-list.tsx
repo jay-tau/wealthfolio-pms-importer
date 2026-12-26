@@ -18,6 +18,8 @@ export interface MatchRow {
   /** `unsure`: its search is over, but the user has to pick. `unsettled`: sent, and not read back since. */
   state: "searching" | "unsure" | "matched" | "saving" | "unsettled" | "saved";
   option?: ListingOption;
+  /** Its latest search. */
+  search: number;
   /** Why its last confirmation didn't work, as fixed text. */
   problem?: string;
   /** Its results are open under it, to pick from. */
@@ -40,7 +42,7 @@ const PAIR = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(mi
 /** A search that has run this long can be taken over: on a quick one the button would only flash. */
 const LATE_MS = 2_000;
 
-function useLate(running: boolean) {
+function useLate(running: boolean, search: number) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (!running) return;
@@ -49,16 +51,16 @@ function useLate(running: boolean) {
       clearTimeout(timer);
       setLate(false);
     };
-  }, [running]);
+  }, [running, search]);
   return late;
 }
 
-function Row({ row: { isin, name, state, option, problem, open, onOpen, onClose, onFolded, onLeave, children }, off }: { row: MatchRow; off: boolean }) {
+function Row({ row: { isin, name, state, option, search, problem, open, onOpen, onClose, onFolded, onLeave, children }, off }: { row: MatchRow; off: boolean }) {
   const item = useRef<HTMLLIElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const was = useRef(open);
-  const late = useLate(state === "searching");
+  const late = useLate(state === "searching", search);
   /** Nothing to change: sent, or just being searched. Out of sight, the button keeps the line's height. */
   const hidden = !open && (state === "saved" || state === "unsettled" || (state === "searching" && !late));
   const leave = useRef(onLeave);
