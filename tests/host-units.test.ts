@@ -1158,7 +1158,10 @@ test("listings: an existing asset is preselected only when an import could use i
   assert.equal((await ranked([{ symbol: "EXIND", name }, { symbol: "exind", name: "EXAMPLE OTHER LTD" }])).preselected, undefined);
   // An ID the add-on couldn't record.
   assert.equal((await ranked([{ id: "a".repeat(62), symbol: "EXIND", name }])).preselected, undefined);
-  // A display code that reads like the name is still no name.
+  // An asset of another type on that ticker: the trades would go to a new one.
+  assert.equal((await ranked([{ symbol: "EXIND", name, instrumentType: "INDEX" }])).preselected, undefined);
+  // A display code that reads like the name is still no name, however it's padded (U+0085 is space to Wealthfolio, not to JavaScript).
+  assert.equal((await ranked([{ symbol: "EXIND", displayCode: "\u0085EXIND\u0085" }], "EXIND LTD")).preselected, undefined);
   assert.equal((await ranked([{ symbol: "EXIND", displayCode: ` ${name} ` }])).preselected, undefined);
   // On BSE, for a security that trades only there.
   const bse = async (asset: Parameters<FakeHost["addAsset"]>[0]) => {

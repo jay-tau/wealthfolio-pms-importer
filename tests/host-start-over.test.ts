@@ -143,14 +143,38 @@ test("Start over: what an import landed just before its time ran out is seen bef
     batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64), submittedAt: f.deps.clock.now(), submissionId: "example-1" },
   }));
   const review = (await reviewStartOver(f.deps))!;
-  // Its record is read for the hold, which runs out; the row lands with that.
+  // Were its activities read while the import may still land, the row could land right after, as its time runs out.
+  let scanned = 0;
   f.host.hooks.push((e) => {
-    if (e.name !== "storageGet" || e.phase !== "after" || e.args[0] !== accountKey(other.id) || f.host.addonRows(other.id).length) return;
+    if (e.name !== "listActivities" || e.phase !== "after" || e.args[0] !== other.id) return;
+    if (!scanned++) f.host.addForeignRow(other.id, { sourceRecordId: "addon:pms-importer:example-late" });
     f.w.clock.advance(IMPORT_SETTLED_MS);
-    f.host.addForeignRow(other.id, { sourceRecordId: "addon:pms-importer:example-late" });
   });
-  assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "activities-remain", cleared: 0 });
+  const waiting = await startOver(f.deps, review);
+  assert.ok(waiting.kind === "account" && waiting.outcome.kind === "import-pending", JSON.stringify(waiting));
+  assert.equal(scanned, 0, "nothing is read as final before then");
   assert.equal(f.host.storage.has(accountKey(f.id)), true);
+});
+
+test("Start over: an account hidden, or with activities again, once everything has been read stops it before any history goes", async () => {
+  for (const change of ["hidden", "activity"] as const) {
+    const f = await imported();
+    f.deleteImports(f.id);
+    const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
+    f.host.storage.set(accountKey(other.id), f.host.storage.get(accountKey(f.id))!);
+    const review = (await reviewStartOver(f.deps))!;
+    let reads = 0;
+    f.host.hooks.push((e) => {
+      // Its activities, read for the review; hidden from the next account list on, or back once Forget is at the first account.
+      if (e.name === "listActivities" && e.phase === "after" && e.args[0] === other.id && ++reads === 1 && change === "hidden") other.isActive = false;
+      if (change === "activity" && e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(f.id)) f.host.addForeignRow(other.id, { sourceRecordId: "addon:pms-importer:example-back" });
+    });
+    const outcome = await startOver(f.deps, review);
+    if (change === "hidden") {
+      assert.deepEqual(outcome, { kind: "account", name: "EXAMPLE SECOND PMS", outcome: { kind: "account-hidden" }, cleared: 0 });
+      assert.equal(f.host.storage.has(accountKey(f.id)), true);
+    } else assert.deepEqual(outcome, { kind: "stopped", reason: "activities-remain", cleared: 0 }, "said as Start over says it, not with Forget's own instruction");
+  }
 });
 
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {

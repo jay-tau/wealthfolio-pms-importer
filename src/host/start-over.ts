@@ -83,23 +83,21 @@ export async function reviewStartOver({ host, ...session }: HostDeps, signal?: A
 export async function startOver(deps: HostDeps, review: StartOverReview): Promise<StartOverOutcome> {
   let cleared = 0;
   try {
-    // None is forgotten unless every one can be: what Forget itself would refuse at once. Before the activities
-    // are read, so an import that may still land has had its time, and what it landed is seen.
-    const list = await readAccounts(deps.host);
-    if (list.unusable > 0) return { kind: "stopped", reason: "unprovable", cleared };
-    for (const account of list.accounts) {
-      const record = await readRecord(deps.host, account.id, deps);
-      if (record.kind === "none") continue;
-      const outcome = account.isArchived || !account.isActive ? { kind: "account-hidden" } as const : mayStillLand(deps, account.id, record);
-      if (outcome) return { kind: "account", name: account.name, outcome, cleared };
-    }
+    // None is forgotten unless every one can be. Asked before the activities are read, so an import that may
+    // still land has had its time and what it landed is seen; and after, right before the first goes.
+    const early = await obstruction(deps);
+    if (early) return { ...early, cleared };
     const now = await reviewStartOver(deps);
     if (!now) return { kind: "stopped", reason: "unprovable", cleared };
     if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
     if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
     if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
+    const late = await obstruction(deps);
+    if (late) return { ...late, cleared };
     for (const { id, name } of now.accounts) {
       const outcome = await forgetAccount(deps, id);
+      // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
+      if (outcome.kind === "activities-remain") return { kind: "stopped", reason: "activities-remain", cleared };
       const gone = outcome.kind === "forgotten" || outcome.kind === "nothing" || (outcome.kind === "failed" && outcome.recordState === "gone");
       if (!gone) return { kind: "account", name, outcome, cleared };
     }
@@ -108,6 +106,19 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
   } catch (e) {
     return { kind: "failed", error: asHostError(e, "start-over"), cleared };
   }
+}
+
+/** What Forget would refuse at once: an account it can't read, or one with a history that's hidden or whose import may still land. */
+async function obstruction(deps: HostDeps): Promise<{ kind: "stopped"; reason: StartOverStop } | { kind: "account"; name: string; outcome: ForgetOutcome } | undefined> {
+  const list = await readAccounts(deps.host);
+  if (list.unusable > 0) return { kind: "stopped", reason: "unprovable" };
+  for (const { id, name, isArchived, isActive } of list.accounts) {
+    const record = await readRecord(deps.host, id, deps);
+    if (record.kind === "none") continue;
+    const outcome = isArchived || !isActive ? { kind: "account-hidden" } as const : mayStillLand(deps, id, record);
+    if (outcome) return { kind: "account", name, outcome };
+  }
+  return undefined;
 }
 
 /** Why a listing can't be cleared now: something imported may be left, or something changed. */

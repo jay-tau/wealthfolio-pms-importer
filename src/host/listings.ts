@@ -538,14 +538,17 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
-/** An existing asset the import would take, as far as the search says: an ID it accepts, priced by the market, and not one Wealthfolio would respell. */
+/** An existing asset the import would take, as far as the search says: an ID it accepts, of the listing's type, priced by the market, and not one Wealthfolio would respell. */
 const usableAsset = ({ listing, result }: ListingOption) => validAssetId(result.existingAssetId) && result.quoteMode === "MARKET" &&
-  listing !== undefined && createdSymbol(listing.symbol, listing.exchangeMic) === listing.symbol;
+  listing !== undefined && result.quoteType === listing.instrumentType && createdSymbol(listing.symbol, listing.exchangeMic) === listing.symbol;
 
 /** An existing asset's own names: 3.14.0 gives its ticker or display code as the name of one that has none. */
 function ownName(result: SearchResult): SearchResult {
-  const codes = [result.symbol, result.canonicalSymbol].map((s) => typeof s === "string" ? s.trim().toUpperCase() : undefined);
-  const own = (name: SearchResult["shortName"]) => typeof name === "string" && codes.includes(name.trim().toUpperCase()) ? undefined : name;
+  // Trimmed as Wealthfolio does, too: its trim takes characters JavaScript's leaves.
+  const plain = (s: string) => rustTrim(s).trim().toUpperCase();
+  const codes = [result.symbol, result.canonicalSymbol].map((s) => typeof s === "string" ? plain(s) : undefined);
+  const suffixed = codes.flatMap((code) => code?.endsWith(".NS") || code?.endsWith(".BO") ? [code.slice(0, -3)] : []);
+  const own = (name: SearchResult["shortName"]) => typeof name === "string" && [...codes, ...suffixed].includes(plain(name)) ? undefined : name;
   return { ...result, shortName: own(result.shortName), longName: own(result.longName) };
 }
 
