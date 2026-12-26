@@ -33,7 +33,7 @@ import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
 import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
 import { TEXT } from "../components/check-screen/texts.ts";
-import { ImportProgress, type Progress } from "../components/check-screen/import-progress.tsx";
+import { ImportProgress, type Progress, progressSaid } from "../components/check-screen/import-progress.tsx";
 import { duration, holdLeft } from "../components/check-screen/view.ts";
 
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
@@ -341,9 +341,10 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     let followUpDropId = dropId;
     const since = deps.clock.monotonic();
     const waits = evaluation.analysis?.holdingsCheck === true;
+    const sends = Boolean(evaluation.analysis?.toSend.length);
     let waited = false;
     const onStage = (stage: ImportStage) => {
-      setProgress({ stage, since, stageSince: deps.clock.monotonic(), waits, waited });
+      setProgress({ stage, since, stageSince: deps.clock.monotonic(), sends, waits, waited });
       if (stage === "wait") waited = true;
     };
     setImporting(true);
@@ -523,6 +524,10 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         </div>
       )}
       {progress && <ImportProgress progress={progress} now={deps.clock.monotonic()} />}
+      {/* There before either has anything to say: a screen reader can miss a status that arrives with its text. */}
+      <p role="status" data-import-said className="sr-only">
+        {progress ? progressSaid(progress, deps.clock.monotonic()) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ") : ""}
+      </p>
       {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} took={outcome.took} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
@@ -547,15 +552,19 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   );
 }
 
+/** A finished import's outcome: how many activities and how long, whether the holdings matched, and what comes next. */
+const importedText = ({ sent, holdingsChecked }: Extract<ImportOutcome, { kind: "imported" }>, took: number) =>
+  [TEXT.imported(sent, TEXT.elapsed(took)), ...(holdingsChecked ? [TEXT.holdingsMatched] : []), TEXT.importedNext];
+
 function Outcome({ outcome, dropId, took, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; /** Seconds since Import was pressed. */ took: number; onCheckAgain: () => void; writing: boolean }) {
   if (outcome.kind === "imported") {
+    const [title, ...rest] = importedText(outcome, took);
     return (
-      <div role="status" data-outcome="imported" data-outcome-drop-id={dropId} className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm">
+      <div data-outcome="imported" data-outcome-drop-id={dropId} className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm">
         <span aria-hidden="true" className="flex h-5 shrink-0 items-center"><CircleCheck className="size-4 text-success" /></span>
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="font-semibold">{TEXT.imported(outcome.sent, TEXT.elapsed(took))}</p>
-          {outcome.holdingsChecked && <p>{TEXT.holdingsMatched}</p>}
-          <p className="text-muted-foreground">{TEXT.importedNext}</p>
+          <p className="font-semibold">{title}</p>
+          {rest.map((text) => <p key={text} className={text === TEXT.importedNext ? "text-muted-foreground" : undefined}>{text}</p>)}
         </div>
       </div>
     );

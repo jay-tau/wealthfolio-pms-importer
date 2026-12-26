@@ -4017,6 +4017,14 @@ test("browser: an import lists its steps and how long it has run, its only count
   const slow = frame.locator("[data-slow-wait]");
   const steps = () => frame.locator("[data-step]").evaluateAll((all) => all.map((s) => [s.dataset.step, s.getAttribute("aria-current") ?? (s.textContent.includes("(done)") ? "done" : "")].join(" ").trim()));
   const waiting = frame.locator('[data-step="wait"]');
+  // What a screen reader hears, in a region that's there, and empty, before the import starts.
+  const heard = () => h(() => window.heard.splice(0));
+  assert.equal(await frame.locator('[data-import-said][role="status"]').textContent(), "");
+  await h(() => {
+    window.heard = [];
+    const said = document.querySelector("[data-import-said]");
+    new MutationObserver(() => { if (window.heard.at(-1) !== said.textContent) window.heard.push(said.textContent); }).observe(said, { childList: true, characterData: true, subtree: true });
+  });
   await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
@@ -4031,22 +4039,21 @@ test("browser: an import lists its steps and how long it has run, its only count
   await frame.locator('[data-stage="wait"]').waitFor();
   // The count runs on through the wait, whose limit is in words; its 30 seconds start with it, a minute into the import.
   await at(0, "1 min 00 s");
-  assert.equal(await frame.locator("[data-stage]").textContent(), "Wait for Wealthfolio's holdings to match the statement");
+  assert.equal((await heard()).at(-1), "Wait for Wealthfolio's holdings to match the statement. This can take up to 2 minutes.");
   assert.deepEqual(await steps(), ["rerun done", "stage done", "import done", "read-back done", "wait step", "publish"]);
   await at(29_999, "1 min 29 s");
   assert.equal(await slow.count(), 0);
   await at(1, "1 min 30 s");
   const note = "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the 2 minutes run out, the page says how to finish the import.";
   assert.equal(await slow.textContent(), note);
-  // One status region holds the step and the note, so both are announced; the ticking time is in no live region.
-  assert.deepEqual(await h(() => {
-    const live = (selector) => document.querySelector(selector).closest("[role], [aria-live]");
-    const status = live("[data-stage] > p");
-    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: status?.textContent.endsWith(document.querySelector("[data-slow-wait]").textContent), time: live("[data-import-elapsed]") === null };
-  }), { status: "status", off: null, busy: false, note: true, time: true });
+  // Slow, it's said once, without the step again; the ticking time is in no live region.
+  assert.deepEqual(await heard(), [note]);
+  assert.equal(await h(() => document.querySelector("[data-import-progress]").closest("[role=status], [aria-live], [aria-busy=true]") === null
+    && document.querySelector("[data-import-progress] [role=status], [data-import-progress] [aria-live]") === null), true);
   // Past the limit, until the wait sees it.
   await at(91_001, "3 min 01 s");
   assert.equal(await slow.textContent(), note);
+  assert.deepEqual(await heard(), []);
   // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
   await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls(); });
   const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
@@ -4069,11 +4076,30 @@ test("browser: an import lists its steps and how long it has run, its only count
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current"] });
   });
   const seenSteps = () => h(() => window.seenSteps.splice(0));
+  const current = () => frame.locator('[data-step][aria-current="step"]').evaluateAll((all) => all.map((s) => s.dataset.step));
+  // The activities are read back once more after the wait: that's part of saving, so the steps never go back.
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("holdings", undefined, "the wait"); });
   await button("Finish the import").click();
+  await frame.locator('[data-stage="wait"]').waitFor();
+  await h(() => { window.harness.holdCalls("listActivities", undefined, "after the wait"); window.harness.releaseCalls("the wait"); });
+  // With nothing sent, the holdings count once two reads a poll apart match: the clock moves on between them.
+  await sleep(500);
+  await h(() => window.harness.advance(10_000));
+  await frame.waitForFunction(() => window.harness.heldCalls("after the wait") > 0);
+  await frame.locator('[data-stage="read-back"]').waitFor();
+  assert.deepEqual(await current(), ["publish"]);
+  // All its activities had landed, so that step sent none, and says so.
+  assert.equal(await frame.locator('[data-step="import"]').textContent(), "No new activities to send (done)");
+  await at(55_000, "1 min 05 s");
+  await h(() => window.harness.releaseCalls("after the wait"));
   const imported = frame.locator('[data-outcome="imported"]');
   await imported.waitFor();
-  assert.match(await imported.textContent(), /^Done in \d+ s\. Nothing new was sent\.Wealthfolio's holdings match the statement\./);
-  // The activities are read back once more after the wait: that's part of saving, so the steps never go back.
+  const done = "Done in 1 min 05 s. Nothing new was sent.";
+  assert.equal(await imported.locator("p").first().textContent(), done);
+  const said = await heard();
+  assert.equal(new Set(said).size, said.length, "nothing is said twice");
+  assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The add-on saved this import`));
+  await h(() => window.harness.resumeClock());
   // (Steps that pass within one render are never drawn.)
   const all = ["rerun", "stage", "import", "read-back", "wait", "publish"];
   const forward = async (listed) => {
@@ -4087,6 +4113,27 @@ test("browser: an import lists its steps and how long it has run, its only count
   await button("Import").click();
   await imported.waitFor();
   assert.equal((await forward(all.filter((step) => step !== "wait"))).at(-1), "publish");
+});
+
+test("browser: a finished import says how long it took, whatever comes after it", { skip }, async () => {
+  await reset();
+  await check(S01(), "import duration: first run");
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
+  await button("Import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await h(() => {
+    window.harness.advance(61_000);
+    window.harness.holdCalls("storageGet", "isins", "settings after");
+    window.harness.releaseCalls();
+  });
+  const title = frame.locator('[data-outcome="imported"] p').first();
+  await title.waitFor();
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.");
+  await h(() => window.harness.advance(10_000));
+  await sleep(1_200);
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.", "Settings' read after it isn't counted");
+  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); window.harness.resumeClock(); });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
