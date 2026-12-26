@@ -1124,9 +1124,9 @@ test("listings: BSE confirmation refuses a different scrip from the loaded row",
   assert.equal(host.storage.get(ownerKey), IND);
 });
 
-test("listings: an exact existing asset stops discovery without preselection", async () => {
+test("listings: an exact existing asset stops discovery, preselected only when its name agrees", async () => {
   const { host } = world();
-  host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
+  const asset = host.addAsset({ symbol: "EXIND", name: "EXAMPLE INDUSTRIES LTD" });
   const original = host.searchTicker.bind(host);
   host.searchTicker = async (query) => {
     assert.equal(query, "EXIND");
@@ -1134,7 +1134,22 @@ test("listings: an exact existing asset stops discovery without preselection", a
   };
   const ranked = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
   assert.equal(ranked.options[0]?.kind, "unknown");
-  assert.equal(ranked.preselected, undefined);
+  assert.equal(ranked.preselected, 0, "the table gives this ticker to this ISIN alone, so its unknown kind says nothing against it");
+  asset.name = "EXAMPLE OTHER LTD";
+  const other = await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD");
+  assert.deepEqual([other.preselected, other.manualReason], [undefined, "different-name"]);
+  delete asset.name;
+  assert.equal((await suggestListings(host, IND, "EXAMPLE INDUSTRIES LTD")).preselected, undefined, "one with no name yet shows only its ticker");
+});
+
+test("listings: a result of another kind still has to be picked, and so does an existing asset on another ticker", async () => {
+  const { host } = world();
+  const name = "EXAMPLE INDUSTRIES LTD";
+  const result = { symbol: "EXIND.NS", canonicalSymbol: "EXIND", canonicalExchangeMic: "XNSE", currency: "INR", quoteType: "EQUITY", longName: name };
+  const fund = (await rankResults(host, "INE000X01014", [{ ...result, quoteType: "ETF" }], name));
+  assert.deepEqual([fund.options[0].kind, fund.preselected], ["differs", undefined]);
+  const moved = await rankResults(host, "INE000X01014", [{ ...result, symbol: "EXOLD.NS", canonicalSymbol: "EXOLD", isExisting: true, existingAssetId: "asset-old" }], name);
+  assert.deepEqual([moved.options[0].kind, moved.preselected], ["unknown", undefined]);
 });
 
 test("listings: same-listing confirmation restores ownership for a deleted binding", async () => {

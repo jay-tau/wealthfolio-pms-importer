@@ -640,8 +640,8 @@ without uninstalling it to regain access.
   when the loaded row contains a BSE scrip code and no NSE symbol. Search results do not affect venue
   eligibility. The bundled snapshot covers NSE equity series EQ, BE and BZ. An unavailable table
   or missing row leaves manual NSE selection. If no confirmable exact table-symbol and venue match is found, search
-  the ISIN, provider symbols and printed name. An exact match of unknown kind ends discovery but
-  still requires a manual pick.
+  the ISIN, provider symbols and printed name. An exact match of unknown kind ends discovery. It
+  still requires a manual pick, unless it's an asset Wealthfolio already has under the printed name (below).
 
 - Each listing maps to exactly one ISIN, and each Wealthfolio asset to one ISIN; a second ISIN on
   the same listing or asset is refused. Storage can't list keys, so each has an owner key naming its
