@@ -131,7 +131,7 @@ window.harness = {
   },
   firstRun(code, names, period, onBusy) {
     const st = statement(code, names, period);
-    root.render(<FirstRunQuestions deps={deps} statement={st} onBusy={onBusy} onDone={(id) => window.done.push(id)} />);
+    root.render(<FirstRunQuestions deps={deps} statement={st} onBusy={onBusy} registerReload={(reload) => { window.harness.reloadFirstRun = reload; }} onDone={(id) => window.done.push(id)} />);
   },
   /** A card on its own; \`suggestions: "same"\` ranks the last set's results again (a new set object, the same results). */
   card(props) {
@@ -2546,16 +2546,27 @@ const savedListings = (p) => p.evaluate(() => [...window.harness.host.storage.ke
 
 test("mounted: confirm all shows one steady count in place of the cards", { skip }, async () => {
   const { p, errors, quiet } = await page();
+  // As the host's stylesheet has it: text for screen readers takes no room.
+  await p.addStyleTag({ content: ".sr-only { position: absolute }" });
   await fourMatched(p);
-  await p.getByRole("button", { name: "Confirm all matched" }).click();
+  await p.evaluate(() => {
+    window.focused = new Set();
+    window.said = new Set();
+    document.addEventListener("focusin", ({ target }) => window.focused.add(target.getAttribute("aria-label") ?? target.textContent));
+    new MutationObserver(() => { const text = document.querySelector("[data-confirm-progress] [role=status]")?.textContent; if (text) window.said.add(text); })
+      .observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await p.getByRole("button", { name: "Confirm all matched" }).press("Enter");
   await p.waitForFunction(() => window.done.length === 1);
+  assert.deepEqual(await p.evaluate(() => [[...window.focused], [...window.said], document.activeElement.getAttribute("aria-label")]),
+    [["Confirm all matched", "Confirming listings"], ["Confirmed 4 listings"], "Confirming listings"], "the line has the focus, and says only that it ended");
   const frames = await p.evaluate(() => { cancelAnimationFrame(window.painting); return window.painted; });
   const running = frames.slice(frames.findIndex(({ done }) => done !== null));
   assert.ok(running.length > 8, `only ${running.length} frames painted`);
   assert.deepEqual([...new Set(running.map(({ cards, searching }) => `${cards} ${searching}`))], ["0 0"], "no card shows while it runs, or after");
   assert.deepEqual([...new Set(running.map(({ done }) => done))], ["0", "1", "2", "3", "4"]);
   assert.equal(new Set(running.map(({ height }) => height)).size, 1, "the progress never changes height");
-  assert.equal(await p.locator("[data-confirm-progress]").getByText("Confirmed 4 listings").count(), 1);
+  assert.equal(await p.locator("[data-confirm-progress] p").textContent(), "Confirmed 4 listings");
   assert.equal(await savedListings(p), 4);
   await quiet();
   await p.close();
@@ -2579,6 +2590,7 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   assert.equal(await p.getByRole("button", { name: "Stop now" }).isDisabled(), true, "a write isn't cut short");
   await p.evaluate(() => window.releaseWrite());
   await p.getByRole("button", { name: "Confirm all matched" }).and(p.locator("button:enabled")).waitFor();
+  assert.equal(await p.evaluate(() => document.activeElement.querySelectorAll("[data-listing-card]").length), 2, "the cards that come back take the focus Stop had");
   assert.equal(await savedListings(p), 2);
   assert.equal(await p.locator("[data-listing-card]").count(), 2);
   assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
@@ -2586,7 +2598,7 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   assert.deepEqual(await p.evaluate(() => window.done), []);
   // The rest are confirmed by pressing it again.
   await p.getByRole("button", { name: "Confirm all matched" }).click();
-  await p.getByText("Confirmed 2 listings").waitFor();
+  await p.locator("[data-confirm-progress] p").getByText("Confirmed 2 listings").waitFor();
   assert.equal(await savedListings(p), 4);
   await quiet();
   await p.close();
@@ -2618,21 +2630,91 @@ test("mounted: Stop now ends confirm all while a read hangs", { skip }, async ()
   assert.deepEqual(errors, []);
 });
 
+test("mounted: a finished confirm all gives way to a later read, whose Cancel shows", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => {
+    const { host } = window.harness;
+    window.harness.firstRun(c, [a]);
+    // The account isn't chosen yet, so the finished batch leaves the questions open.
+    window.hangReads = () => {
+      const read = host.listAccounts.bind(host);
+      host.listAccounts = async () => { await new Promise((resolve) => { window.releaseHung = resolve; }); return read(); };
+    };
+  }, [CLIENT, IND]);
+  const bulk = p.getByRole("button", { name: "Confirm all matched" });
+  const line = p.locator("[data-confirm-progress]");
+  await bulk.and(p.locator("button:enabled")).click();
+  await line.locator("p").getByText("Confirmed 1 listing").waitFor();
+  await p.evaluate(() => window.hangReads());
+  await p.evaluate(() => { void window.harness.reloadFirstRun(); });
+  await line.waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  assert.equal(await line.count(), 0);
+  await p.evaluate(() => window.releaseHung());
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: confirm all leaves no count behind when its last answer isn't settled", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await p.evaluate(([c, a]) => window.harness.firstRun(c, [a]), [CLIENT, IND]);
+  const bulk = p.getByRole("button", { name: "Confirm all matched" });
+  await bulk.and(p.locator("button:enabled")).waitFor();
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    const read = host.listAccounts.bind(host);
+    host.listAccounts = async () => { host.listAccounts = read; throw new Error("read failed"); };
+  });
+  await bulk.click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+  assert.equal(await savedListings(p), 1);
+  assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
+  await p.getByRole("button", { name: "Refresh", exact: true }).click();
+  await p.getByRole("button", { name: "Refresh", exact: true }).waitFor({ state: "detached" });
+  assert.equal(await p.locator("[data-confirm-progress]").count(), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
+test("mounted: a read that ends just before its Cancel is due never shows it on the folding card", { skip }, async () => {
+  const { p, errors, quiet } = await page();
+  await fourMatched(p, 0);
+  await p.evaluate(() => {
+    const { host } = window.harness;
+    const read = host.listAccounts.bind(host);
+    // The read's Cancel is due 500 ms after it starts; the card folds from about 430 ms to 630 ms.
+    host.listAccounts = async () => { await new Promise((resolve) => setTimeout(resolve, 420)); return read(); };
+    window.cancels = 0;
+    new MutationObserver(() => { if ([...document.querySelectorAll("button")].some((button) => button.textContent === "Cancel")) window.cancels++; })
+      .observe(document.body, { subtree: true, childList: true });
+  });
+  const card = p.locator('[data-listing-card][data-isin="INE000X01014"]');
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await card.waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => window.painted.some(({ folding }) => folding)), true);
+  assert.equal(await p.evaluate(() => window.cancels), 0);
+  await quiet();
+  await p.close();
+  assert.deepEqual(errors, []);
+});
+
 for (const reducedMotion of ["no-preference", "reduce"]) {
   test(`mounted: confirming one listing leaves the other cards in place (${reducedMotion})`, { skip }, async () => {
     const { p, errors, quiet } = await page();
     await p.emulateMedia({ reducedMotion });
     await fourMatched(p);
-    // Every ranking after the write waits: the other cards are being ranked again.
+    // EXPOW's owner is read again only to rank its card, which isn't confirmed: that ranking waits.
     await p.evaluate(() => {
       const { host } = window.harness;
       const held = new Promise((resolve) => { window.releaseRanking = resolve; });
       host.hooks.push(async ({ name, phase, args }) => {
-        if (phase !== "before" || name !== "storageGet" || !String(args[0]).startsWith("listing:") || !host.storage.has("isin:INE000X01014")) return;
-        if (window.accountsRead) { window.rankingHeld = true; await held; }
+        if (phase !== "before" || name !== "storageGet" || args[0] !== "listing:584e5345:4558504f57") return;
+        window.rankingHeld = true;
+        await held;
       });
-      const read = host.listAccounts.bind(host);
-      host.listAccounts = async () => { if (host.storage.has("isin:INE000X01014")) window.accountsRead = true; return read(); };
     });
     const saved = p.locator('[data-listing-card][data-isin="INE000X01014"]');
     await saved.getByRole("button", { name: "Confirm this listing" }).click();

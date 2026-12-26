@@ -90,7 +90,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    **Stop** ends it after the current one. The page tells you how many securities
    still need a pick and why a card with eligible results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.
-   While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check. The page waits up to 30 seconds for a targeted read-back after a save.
+   While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check (**Stop**, then **Stop now**, while listings are confirmed together). The page waits up to 30 seconds for a targeted read-back after a save.
 4. **Read the check screen.** Every check (files, period, account, ledger, cash, pending trades,
    holdings, lots, realised gains, deposits, overlap) shows Passes, Fails, Nothing to check or Not
    checked. A failing check explains the problem and, where it can, what to do or compare. The

@@ -861,10 +861,12 @@ without uninstalling it to regain access.
   drop's cards as results arrive or are ranked again. A typed search can preselect an eligible
   result, and picking one by hand also takes the card out of the count.
   While the batch runs, one steady line and bar ("Confirming 12 of 31") take the cards' place, so the
-  page doesn't move with each reconciliation. Stop ends the batch after the listing being confirmed,
-  which is still reconciled. If that listing's read hangs, Stop now ends the read too, as Cancel does
-  elsewhere. The cards come back when the batch ends with questions left. With none left, the line
-  stays until the check starts.
+  page doesn't move with each reconciliation. It takes the focus of the button that started it. Stop ends
+  the batch after the listing being confirmed, which is still read back and reconciled. While that
+  reconciliation runs, Stop now ends it, as Cancel does elsewhere; the targeted read-back before it keeps
+  its own 30-second deadline. The cards come back when the batch ends with questions left or an answer
+  unsettled, and take the focus the line had. When it answered every question, the line stays until the
+  check starts or the questions are read again.
 
 ## 6. Checks
 

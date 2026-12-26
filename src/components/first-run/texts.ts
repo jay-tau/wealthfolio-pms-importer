@@ -28,6 +28,7 @@ export const manualListingCount = (count: number) => count === 1 ? "1 security s
   : `${count} securities still need you to pick a listing`;
 
 export const SAVING = "Saving…";
+export const CONFIRMING = "Confirming listings";
 export const STOP = "Stop";
 export const STOP_NOW = "Stop now";
 export const STOPPING = "Stopping after this listing…";

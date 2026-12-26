@@ -925,9 +925,7 @@ export function SettingsPanel({ deps, disabled, writing, registerRefresh, listin
     if (!before || !sameListing(before.listing, row.listing)) return row;
     return { ...row, name: row.name ?? before.name, prices: row.prices ?? before.prices, bseScrip: row.bseScrip ?? before.bseScrip };
   }), sort);
-  useLayoutEffect(() => {
-    if (!describing) described.current = new Map(status?.rows.map((row) => [row.isin, row]));
-  }, [describing, status]);
+  useLayoutEffect(() => { described.current = new Map(mappings.map((row) => [row.isin, row])); });
   const activeFilters = filterColumns(filters);
   const rowVisible = (row: MappingStatus) => matchesFilters(row, filters) || openRows.has(row.isin);
   const visible = mappings.filter(rowVisible);

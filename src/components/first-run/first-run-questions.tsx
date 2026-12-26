@@ -102,9 +102,17 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const [manualCards, setManualCards] = useState<ReadonlySet<string>>(new Set());
   const [cards, setCards] = useState<Record<string, CardState>>({});
   const [closing, setClosing] = useState<Closing | undefined>(undefined);
-  /** Confirm all matched's progress: it takes the cards' place while it runs, and stays once nothing is left to ask. */
+  /** Confirm all matched's progress: it takes the cards' place while it runs, and stays if it answered all there was. */
   const [batch, setBatch] = useState<Batch | undefined>(undefined);
   const stopBatch = useRef(false);
+  const questions = useRef<HTMLDivElement>(null);
+  /** The progress went while it had the focus: the questions that come back take it. */
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (batch || !refocus.current) return;
+    refocus.current = false;
+    questions.current?.focus({ preventScroll: true });
+  }, [batch]);
   /** Answers seen to succeed since the last successful read: shown as answered only until a read succeeds. */
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [chosen, setChosen] = useState<HostAccount | undefined>(undefined);
@@ -224,6 +232,8 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     resolvedAccount.current = undefined;
     const mine = ++epoch.current;
     setReading(true);
+    // A read of its own (Refresh, a Settings change) starts over: a finished batch's line goes.
+    if (!acting.current) setBatch(undefined);
     let cancelled = false;
     let stop!: () => void;
     const stopped = new Promise<undefined>((resolve) => {
@@ -394,6 +404,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       // not queuing it at all is the plainer rule.)
       if (reconcile && !retired.current) await reload();
       setBusy(false);
+      setBatch((b) => b && b.done === b.total && currentQuestions.current.length === 0 ? b : undefined);
       // An answered card folds away now; one still asked is simply shown.
       setClosing((c) => c && !currentQuestions.current.some(({ isin }) => isin === c.question.isin) ? { ...c, saving: false } : undefined);
       acting.current = false;
@@ -541,14 +552,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   /** The card being confirmed, once storage no longer asks for it. */
   const kept = closing && !listingQuestions.some(({ isin }) => isin === closing.question.isin) ? closing : undefined;
   const shownQuestions = kept ? [...listingQuestions, kept.question].sort((a, b) => (a.isin < b.isin ? -1 : 1)) : listingQuestions;
-  const confirming = batch !== undefined && (busy || listingQuestions.length === 0);
   const ranking = listingQuestions.some(({ isin }) => cards[isin]?.ranking);
 
   const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
     <div className="flex flex-col gap-4">
-      {reading && !confirming && !closing && <LateCancel onCancel={cancelLookup} />}
+      {reading && !batch && !closing?.saving && <LateCancel onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
       {orphanRefusal &&
         <p role="alert" className="text-destructive text-sm">{orphanRefusal.text}{" "}
@@ -627,13 +637,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           {state.oneDeviceNote && <OneDeviceNote />}
         </>
       )}
-      {confirming && (
-        <ConfirmProgress batch={batch} running={busy} onStopNow={reading ? cancelLookup : undefined} onStop={() => {
+      {batch && (
+        <ConfirmProgress batch={batch} running={busy} onLeave={() => { refocus.current = true; }} onStopNow={reading ? cancelLookup : undefined} onStop={() => {
           stopBatch.current = true;
           setBatch((b) => b && { ...b, stopping: true });
         }} />
       )}
-      {shownQuestions.length > 0 && <div className="flex flex-col gap-4" hidden={confirming}>
+      {shownQuestions.length > 0 && <div ref={questions} tabIndex={-1} className="flex flex-col gap-4 outline-none" hidden={batch !== undefined}>
         <Fold show={listingQuestions.length > 0 || kept?.saving === true}>
           <p>An ISIN is shared by the NSE and BSE listings of the same security.</p>
         </Fold>
@@ -672,12 +682,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
             await confirm(q, option);
           }, false);
           return (
-            <Fold key={q.isin} show={!answeredCard || saving} onFolded={() => setClosing(undefined)}>
+            <Fold key={q.isin} live show={!answeredCard || saving} onFolded={() => setClosing(undefined)}>
               {q.mapping && !q.repairable && (
                 <p>The saved listing belongs to another security. Choose a replacement and confirm it on this card.</p>
               )}
               {q.repairable && q.mapping && (
-                <button type="button" disabled={locked} onClick={() => answer()}>
+                <button type="button" disabled={locked || answeredCard !== undefined} onClick={() => answer()}>
                   Repair {q.mapping.symbol} on {q.mapping.exchangeMic === "XBOM" ? "BSE" : "NSE"}
                 </button>
               )}
@@ -687,7 +697,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                 suggestions={card.suggestions}
                 searching={card.searching}
                 ranking={card.ranking}
-                busy={locked}
+                busy={locked || answeredCard !== undefined}
                 searchId={card.search}
                 pick={card.pick}
                 progress={saving && <>

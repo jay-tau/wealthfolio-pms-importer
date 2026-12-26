@@ -2,8 +2,8 @@
 // in place of the cards, and the Cancel of a read that takes a while.
 
 import { Button } from "@wealthfolio/ui";
-import { useEffect, useState } from "react";
-import { STOP, STOP_NOW, STOPPING, confirmingListing, listingsConfirmed } from "./texts.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CONFIRMING, STOP, STOP_NOW, STOPPING, confirmingListing, listingsConfirmed } from "./texts.ts";
 
 /** Cancels a read, once it has run this long: on a quick one the button would only flash. */
 const LATE_MS = 500;
@@ -24,23 +24,36 @@ export interface Batch {
   stopping?: boolean;
 }
 
-export function ConfirmProgress({ batch: { done, total, stopping }, running, onStop, onStopNow }: {
+export function ConfirmProgress({ batch: { done, total, stopping }, running, onStop, onStopNow, onLeave }: {
   batch: Batch;
   running: boolean;
   onStop: () => void;
   /** Ends the read the last listing waits for, while there is one. */
   onStopNow?: () => void;
+  /** It goes while it has the focus. */
+  onLeave: () => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const leave = useRef(onLeave);
+  useLayoutEffect(() => { leave.current = onLeave; });
+  // It replaces the button that started it, so it takes that button's focus, which also says it has started.
+  useLayoutEffect(() => {
+    const element = box.current;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest("[hidden]")) element?.focus({ preventScroll: true });
+    return () => { if (element?.contains(document.activeElement)) leave.current(); };
+  }, []);
   return (
-    <div data-confirm-progress className="flex flex-col gap-2">
+    <div ref={box} role="group" aria-label={CONFIRMING} tabIndex={-1} data-confirm-progress className="flex flex-col gap-2 outline-none">
+      <span role="status" className="sr-only">{done === total && listingsConfirmed(total)}</span>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Not a live region: a screen reader gets the bar's value, not a message for every listing. */}
+        {/* Not a live region: a screen reader hears the start and the end, not every listing. */}
         <p className="text-sm tabular-nums">{stopping && running ? STOPPING : done < total ? confirmingListing(done + 1, total) : listingsConfirmed(total)}</p>
         <Button type="button" variant="outline" size="sm" disabled={!running || (stopping && !onStopNow)} style={running ? undefined : { visibility: "hidden" }}
           onClick={stopping ? onStopNow : onStop}>{stopping ? STOP_NOW : STOP}</Button>
       </div>
       <div role="progressbar" aria-label="Listings confirmed" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="h-2 overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-primary" style={{ width: `${(done / total) * 100}%`, transition: "width 200ms ease-out" }} />
+        <div className="h-full rounded-full bg-primary" style={{ width: `${(done / total) * 100}%` }} />
       </div>
     </div>
   );

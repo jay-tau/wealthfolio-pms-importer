@@ -4748,31 +4748,63 @@ for (const typed of [false, true]) {
   });
 }
 
-test("browser listings: Refresh keeps each name and price symbol in view until the new ones are read", { skip }, async () => {
+test("browser listings: Refresh keeps each name, price symbol and BSE note in view until the new ones are read", { skip }, async () => {
   await reset();
-  const locked = ISIN.ETF;
-  await h((rows) => window.harness.seedSettingsListings(rows), [
-    { isin: ISIN.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
-    { isin: locked, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", locked: true },
-  ]);
-  const cell = (isin) => frame.locator(`[data-mapping="${isin}"] td`).first();
-  await cell(ISIN.IND).getByText("Example Zinc").waitFor();
-  await cell(locked).getByText("Example Fund").waitFor();
-  const before = [await cell(ISIN.IND).innerText(), await cell(locked).innerText()];
-  // The new names wait: one's own saved name, the other's in the activities read before it.
+  await h((isin) => {
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
+      { isin: isin.POW, symbol: "999901", exchangeMic: "XBOM", name: "Example Power" },
+      { isin: isin.ETF, symbol: "EXETF", exchangeMic: "XNSE", name: "Example Fund", locked: true },
+    ]);
+    window.harness.editAssetForSettings(window.harness.mapping(isin.ETF).assetId, "Example Fund", {
+      overrides: { YAHOO: { type: "equity_symbol", symbol: "EXETF-FIXTURE.NS" } },
+    });
+    window.harness.reload();
+  }, ISIN);
+  const shown = async () => (await Promise.all(Object.values(ISIN).map((isin) => mappingRow(isin).allInnerTexts()))).map((texts) => texts.join(" ").replace(/\s+/g, " "));
+  const refresh = button("Refresh");
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor();
+  await mappingRow(ISIN.POW).getByText("The current exchange table lists BSE scrip EXPOW for this ISIN.").waitFor();
+  await mappingRow(ISIN.ETF).getByText("Price symbol EXETF-FIXTURE.NS · Yahoo").waitFor();
+  const before = await shown();
+  assert.match(before.join("\n"), /Example Zinc[^]*Example Power[^]*Example Fund/);
+  // First nothing of the new read has come, then all of it but one name.
   await h((isin) => window.harness.holdCalls("storageGet", `listing-name:${isin}`, "names"), ISIN.IND);
   await h(() => window.harness.holdCalls("assetProfile", undefined, "profiles"));
-  await button("Refresh").click();
+  await refresh.click();
   await frame.waitForFunction(() => window.harness.heldCalls("profiles") > 0);
-  assert.deepEqual([await cell(ISIN.IND).innerText(), await cell(locked).innerText()], before);
+  assert.deepEqual(await shown(), before);
   await h(() => window.harness.releaseCalls("profiles"));
   await frame.waitForFunction(() => window.harness.heldCalls("names") > 0);
-  assert.deepEqual([await cell(ISIN.IND).innerText(), await cell(locked).innerText()], before);
+  assert.deepEqual(await shown(), before);
+  // Refreshed again before that name came: still nothing blinks.
+  await refresh.click();
+  await frame.waitForFunction(() => window.harness.heldCalls("names") > 1);
+  assert.deepEqual(await shown(), before);
   // What's read replaces it: a name since removed goes.
   await h((isin) => window.harness.forgetListingName(isin), ISIN.IND);
   await h(() => window.harness.releaseCalls("names"));
-  await cell(ISIN.IND).getByText("Example Zinc").waitFor({ state: "detached" });
-  assert.equal(await cell(locked).innerText(), before[1]);
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor({ state: "detached" });
+  assert.deepEqual((await shown()).slice(1), before.slice(1));
+});
+
+test("browser listings: a name that came before the rest of its read stays through the next Refresh", { skip }, async () => {
+  await reset();
+  await h((isin) => {
+    window.harness.holdCalls("storageGet", `listing-name:${isin.POW}`, "late name");
+    window.harness.seedSettingsListings([
+      { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "Example Zinc" },
+      { isin: isin.POW, symbol: "EXPOW", exchangeMic: "XNSE", name: "Example Power" },
+    ]);
+  }, ISIN);
+  // EXPOW's name never comes, so this read never finishes.
+  await mappingRow(ISIN.IND).getByText("Example Zinc").waitFor();
+  await h((isin) => window.harness.holdCalls("storageGet", `listing-name:${isin}`, "second read"), ISIN.IND);
+  await button("Refresh").click();
+  await frame.waitForFunction(() => window.harness.heldCalls("second read") > 0);
+  assert.equal(await mappingRow(ISIN.IND).getByText("Example Zinc").count(), 1);
+  await h(() => { window.harness.releaseCalls("late name"); window.harness.releaseCalls("second read"); });
+  await mappingRow(ISIN.POW).getByText("Example Power").waitFor();
 });
 
 test("browser listings: re-adding files after confirming matches before account selection", { skip }, async () => {

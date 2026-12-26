@@ -1,13 +1,15 @@
-// Something that goes from the page folds away instead of vanishing: what was last shown stays,
-// inert, and closes up over FOLD_MS. The motion is drawn with the Web Animations API because the
+// Something that goes from the page folds away instead of vanishing: it stays, inert, and closes up
+// over FOLD_MS. The motion is drawn with the Web Animations API because the
 // add-on ships no stylesheet, and it's skipped where the system asks for less motion.
 
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 const FOLD_MS = 200;
 
-export function Fold({ show, onFolded, children }: {
+export function Fold({ show, live, onFolded, children }: {
   show: boolean;
+  /** Its `children` show while it folds, too. Otherwise what it last showed stays as it was. */
+  live?: boolean;
   /** Called once it has gone: what the caller kept only to fold it can be dropped. */
   onFolded?: () => void;
   children: ReactNode;
@@ -44,7 +46,7 @@ export function Fold({ show, onFolded, children }: {
   if (!show && !there) return null;
   return (
     <div ref={box} inert={!show} data-folding={show ? undefined : ""} style={show ? undefined : { overflow: "hidden" }}>
-      {show ? children : last.current}
+      {show || live ? children : last.current}
     </div>
   );
 }
