@@ -56,7 +56,11 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
-type Busy = { kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number; listingChanged?: boolean };
+type Busy = {
+  kind: "reading" | "checking"; stage: ComputeStage | "host"; since: number; listingChanged?: boolean;
+  /** The height the step had, kept while a change in Settings has the files checked again: what the user looks at below stays where it is. */
+  height?: number;
+};
 
 const STAGE_TEXT: Record<Busy["stage"], string> = {
   host: TEXT.readingWealthfolio, start: TEXT.analysing, read: TEXT.reading, analyse: TEXT.analysing, check: TEXT.checking,
@@ -83,6 +87,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   /** Starts an analysis worker; without one, the work runs in this frame. */
   spawn?: () => WorkerLike;
 }) {
+  /** Where the page's step shows: a check, the questions, an import. */
+  const step = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState<Drop | undefined>(undefined);
   const [accountId, setAccountId] = useState<string | undefined>(undefined);
   const [evaluation, setEvaluation] = useState<Evaluation | undefined>(undefined);
@@ -165,7 +171,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     setNotice(undefined);
     setOverFileCap(false);
     setClearText(undefined);
-    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged });
+    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged, height: writing.current === "settings" ? step.current?.offsetHeight : undefined });
     const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
     const worker = compute(mine.controller.signal, onStage);
     const tracked: Compute = {
@@ -450,7 +456,6 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   /** The step the page is on. A check or an import that runs isn't where it rests: the next follows by itself. */
   const stage = busy ? "busy" : progress ? "import" : outcome ? "outcome" : evaluation || parserReport || periodReport ? "checked"
     : problem ? "problem" : asking ? "questions" : notice || clearText ? "notice" : "none";
-  const step = useRef<HTMLDivElement>(null);
   const { follow, followIfSeen } = useStepInView(step, stage, stage !== "busy" && stage !== "import");
   /** Beside every check screen's verdict, disabled unless the drop is importable. */
   const importButton = (
@@ -485,7 +490,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
       {/* The step the page is on, all in one place: each follows the last there. Nothing in it, no gap for it. */}
-      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16 }}>
+      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16, minHeight: busy?.height }}>
         {busy && (
           <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
             <span>{busy.listingChanged ? TEXT.listingRecheck : STAGE_TEXT[busy.stage]}</span>

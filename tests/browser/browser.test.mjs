@@ -3982,12 +3982,21 @@ test("browser: the window stays where the user takes it", { skip }, async () => 
     await card.getByRole("textbox").fill("EXAMC");
     await card.getByRole("button", { name: "Search" }).click();
     await card.getByRole("radio", { name: /\bEXAMC\b/ }).check();
+    // What's above keeps its height while they're checked, so nothing moves what the user looks at.
+    await h(() => {
+      const step = document.querySelector("[data-page-step]");
+      window.stepsSeen = [];
+      new MutationObserver(() => window.stepsSeen.push([step.getAttribute("data-page-step"), step.offsetHeight])).observe(step, { attributes: true, childList: true });
+    });
+    const height = await h(() => document.querySelector("[data-page-step]").offsetHeight);
     await card.getByRole("button", { name: "Confirm this listing" }).click();
     await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
     await settleChecked();
+    const seen = await h(() => window.stepsSeen);
+    assert.deepEqual([...new Set(seen.map(([step]) => step))], ["busy", "checked"]);
+    assert.ok(seen.every(([, now]) => now === height), JSON.stringify([height, seen]));
     assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
-    assert.ok(await inWindow(mappingRow(ISIN.ETF).getByText("Listing changed.")), "what they did is still in view");
   });
 });
 
