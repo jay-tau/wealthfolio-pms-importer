@@ -4073,6 +4073,25 @@ test("browser: an answer that empties the page's step still brings the check int
   }, { room: 600 });
 });
 
+test("browser: a user who moves on while Refresh reads keeps the focus where they left it", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.failNext("listAccounts"));
+  await dropFiles(S01());
+  const retry = frame.locator("[data-page-step]").getByRole("button", { name: "Refresh", exact: true });
+  await retry.waitFor();
+  await h(() => window.harness.holdCalls("listAccounts"));
+  await retry.press("Enter");
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await frame.locator("summary").getByText("How to export", { exact: true }).click();
+  // A click on plain text leaves the focus on nothing, as Refresh going did.
+  await frame.getByRole("heading", { name: "PMS Importer", exact: true }).click();
+  assert.equal(await h(() => document.activeElement === document.body), true);
+  await h(() => window.harness.releaseCalls());
+  await confirmAll().waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await h(() => document.activeElement === document.body), true);
+});
+
 test("browser: a user who goes to Settings while the listings are confirmed isn't brought back for the check", { skip }, async () => {
   await reset();
   await inShortWindow(async () => {

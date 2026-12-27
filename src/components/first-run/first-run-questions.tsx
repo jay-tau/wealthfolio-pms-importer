@@ -24,6 +24,7 @@ import type { Statement } from "../../wealthspectrum/types.ts";
 import { AccountPicker } from "./account-picker.tsx";
 import { CancelRead, useLateRead } from "./late-cancel.tsx";
 import { Fold } from "./fold.tsx";
+import { onUserInput } from "../step-in-view.ts";
 import { ListingCard, pickedListingIndex, type ListingPick } from "./listing-card.tsx";
 import { MatchList, type MatchRow } from "./match-list.tsx";
 import { OneDeviceNote } from "./one-device-note.tsx";
@@ -143,11 +144,14 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, on
     refocus.current = false;
     if (!batchButton.current || batchButton.current.style.visibility === "hidden") (recovery.current ?? questions.current)?.focus({ preventScroll: true });
   }, [batch]);
-  /** Refresh goes while it reads. What the read brings takes the focus it had, if the user hasn't put it elsewhere. */
+  /** Refresh goes while it reads. What the read brings takes the focus it had, if the user has done nothing since. */
   const all = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
   const [retries, setRetries] = useState(0);
+  useEffect(() => onUserInput(() => { retried.current = false; }), []);
   useLayoutEffect(() => {
-    if (retries > 0 && document.hasFocus() && document.activeElement === document.body) (recovery.current ?? all.current)?.focus({ preventScroll: true });
+    if (retried.current && document.hasFocus() && document.activeElement === document.body) (recovery.current ?? all.current)?.focus({ preventScroll: true });
+    retried.current = false;
   }, [retries]);
   /** A line that left the list with the focus in it: its own card takes it, or the questions. */
   const lineLeft = useRef<string>(undefined);
@@ -401,6 +405,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, on
   /** The user's own Refresh. */
   const retry = () => {
     onAnswer?.();
+    retried.current = true;
     void reload().then(() => setRetries((n) => n + 1));
   };
 

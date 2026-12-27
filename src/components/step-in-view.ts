@@ -7,6 +7,16 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 
 /** How much of a step has to be on screen for it to count as in view: a check's notice, heading, verdict and Import, in a narrow window too. */
 const ENOUGH = 300;
 
+/**
+ * Runs `heard` at whatever the user does with the page: what waits to move the window or the focus for them gives way to
+ * it. (A click comes without the others from a screen reader.) It's heard before what the user presses acts, so that can start the wait.
+ */
+export function onUserInput(heard: () => void): () => void {
+  const inputs = ["wheel", "touchmove", "pointerdown", "keydown", "click"] as const;
+  for (const type of inputs) window.addEventListener(type, heard, { capture: true, passive: true });
+  return () => { for (const type of inputs) window.removeEventListener(type, heard, { capture: true }); };
+}
+
 export interface StepInView {
   /** The user's own action there ends the step: what follows is brought into view, until a step rests or the user does something else. */
   follow: () => void;
@@ -21,13 +31,7 @@ export interface StepInView {
  */
 export function useStepInView(step: RefObject<HTMLElement | null>, stage: string, rests: boolean): StepInView {
   const following = useRef(false);
-  useEffect(() => {
-    const stop = () => { following.current = false; };
-    // (A click comes without the others from a screen reader. What it presses can still follow: this hears it first.)
-    const own = ["wheel", "touchmove", "pointerdown", "keydown", "click"] as const;
-    for (const type of own) window.addEventListener(type, stop, { capture: true, passive: true });
-    return () => { for (const type of own) window.removeEventListener(type, stop, { capture: true }); };
-  }, []);
+  useEffect(() => onUserInput(() => { following.current = false; }), []);
   useLayoutEffect(() => {
     const element = step.current;
     if (!following.current || !element) return;
