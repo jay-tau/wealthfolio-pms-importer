@@ -868,6 +868,12 @@ export async function driveDrop(frame, files, symbols, { pressImport = true, det
       await sleep(500);
       continue;
     }
+    // A matched security is a line in a list: Change opens its results, whose card is answered as the others are.
+    const change = frame.locator('[data-match-row][data-state="matched"] button[aria-expanded="false"]:enabled').first();
+    if (await change.count()) {
+      await change.click();
+      continue;
+    }
     // Each open listing card, by its ISIN: a typed search for its seeded asset's symbol, that
     // result picked explicitly (existing assets come first), and only then confirmed: never a
     // provider's preselection.
