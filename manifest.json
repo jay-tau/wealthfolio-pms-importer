@@ -15,8 +15,8 @@
         {
           "id": "pms-importer",
           "route": "pms-importer",
-          "label": "PMS Importer (India)",
-          "icon": "squares-four",
+          "label": "PMS Importer",
+          "icon": "briefcase",
           "order": 100
         }
       ]

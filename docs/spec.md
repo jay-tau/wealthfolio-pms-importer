@@ -1611,7 +1611,7 @@ delete the add-on activities in the account, finish Forget, and import again fro
 
 ### Start over
 
-**Start over…**, at the end of Settings, clears what the add-on has saved for imports: the history of every account
+**Start over…**, folded away under **Start over** at the end of Settings, clears what the add-on has saved for imports: the history of every account
 Wealthfolio lists, as Forget does it, then every confirmed listing. It deletes no account and no activity, and keeps the
 salt and each client's account choice (asked again by itself once that account is gone). A deleted account's own record
 can't be found, and stays in storage unread: no account gets its ID again. The action shows while there's a history or a
@@ -1758,7 +1758,7 @@ all does: they were checked against what's gone.
    keep it). A reload forgets it (in-memory only). A create that fails before it's sent holds nothing.
    A new drop starts the questions afresh, that hold aside.
 3. **Check screen.** A verdict line ("Matches the statement up to 19/11/2026" or "Doesn't match: 2
-   problems"), the checks with ticks or crosses, activities to add grouped by day when the drop is
+   problems"), with Import beside it, the checks with ticks or crosses, activities to add grouped by day when the drop is
    importable, and counts of
    already-imported rows and settlements of earlier trades. A totals block compares cash, cost and
    realised gain with the statement. When the drop can be imported, the screen lists traded
@@ -1771,7 +1771,10 @@ all does: they were checked against what's gone.
    add-on's activities in the affected accounts in Wealthfolio, and re-importing from inception the
    accounts whose saved PMS history was forgotten. On recovery the screen explains there
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
-   list and hides the list while an import runs and after an import fails, until a fresh evaluation.
+   list. A drop that can be imported is one box headed "Ready to import" ("Ready to finish the import" on recovery): its verdict, period and
+   counts show, and the checks with the totals block, the days and that list are each folded away under a
+   line saying how many there are. With any check failing nothing is folded away. The whole screen goes while an import
+   runs and after one fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
 
@@ -1816,7 +1819,14 @@ Step 8's reading of the page:
   the host's refusals (a deleted asset's with a button that clears it, §5, then the selected files are checked again). A drop the import would recover (§7.2) says it finishes an unfinished import, and
   its button reads "Finish the import". A drop held by an unsettled submission (§7.2) shows the
   time left on the session's clocks, counting down, and "Check again".
-- **Import.** Shown with every check screen, disabled unless the evaluation is importable. While
+- **The step in view.** What the page is doing, or waits for, shows in one place between the reports and
+  Settings: the questions, a check that runs, its screen, an import's steps, its outcome. Confirming together can end far
+  down a list of every security, and what follows starts at the top of that place. So when the last question is answered there,
+  Import, Check again or Refresh is pressed, or an import the user can see ends, what follows is
+  brought to the top of the window unless its start is already in view, and takes the focus if what had it is gone. That
+  holds until a step waits for the user, or the user scrolls, clicks or types, whichever is first. A listing changed in
+  Settings checks the files again without moving the window.
+- **Import.** Beside every check screen's verdict, disabled unless the evaluation is importable. While
   it runs, a box lists its steps (checking everything again, saving the plan, sending, reading back,
   waiting for the holdings when this import does, saving the import history), marks those done and the one it's on, and
   shows the time since Import was pressed. An import with nothing left to send says so in that step's place. Reading back once more after the wait counts as part of saving, so the

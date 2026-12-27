@@ -116,6 +116,11 @@ async function reset() {
   await frame.locator('[data-drop-id="0"] input[type="file"]').waitFor({ state: "attached" });
 }
 const button = (name) => frame.getByRole("button", { name, exact: true });
+/** Opens something folded away, as a user would, unless it's open. */
+const unfold = async (details) => {
+  if (!await details.evaluate((element) => element.open)) await details.locator("summary").click();
+};
+const unfoldStartOver = () => unfold(frame.locator("[data-start-over]"));
 
 async function clearThenClickOldAction(label) {
   const before = await h(() => window.harness.snapshot());
@@ -377,7 +382,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
   // What to do about a wrong listing comes before the list, however long that is.
-  assert.match(scr.summary, new RegExp(UNIMPORTED_LISTINGS + /Check these before you import\. .*icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/.source));
+  assert.match(scr.summary, /3 listings you can still changeTo change one, use the icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
@@ -390,7 +395,8 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   ].sort());
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
-  assert.ok(!redrop.summary.includes(UNIMPORTED_LISTINGS));
+  assert.doesNotMatch(redrop.summary, /you can still change/);
+  assert.equal(await frame.locator("[data-locking-listing-name]").count(), 0);
   assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
 
   for (const [dir, names] of [["s09-same-day-lots", ["s09"]], ["s11-ledger-precision", ["c", "d"]], ["s13-start-before-ledger", ["a", "b", "c"]]]) {
@@ -1860,6 +1866,7 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     assert.equal(await mappingRow(ISIN.IND).getByText(/^If activities for HDFCBANK are imported|^An archived account may hold trades/).count(), 2);
     await section.screenshot({ path: `${dir}/settings-change-normal-light.png`, animations: "disabled" });
     await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+    await unfoldStartOver();
     await button("Start over…").click();
     await startOverPanel().getByRole("button", { name: "Check again" }).waitFor();
     await frame.locator("[data-start-over]").screenshot({ path: `${dir}/start-over-normal-light.png`, animations: "disabled" });
@@ -3872,11 +3879,99 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
   }
 });
 
+/** A window much shorter than the page, as a long list of securities makes it. */
+async function inShortWindow(run) {
+  const viewport = tab.viewportSize();
+  await tab.setViewportSize({ width: 1000, height: 420 });
+  try {
+    await run();
+  } finally {
+    await tab.setViewportSize(viewport);
+  }
+}
+/** Whether all of an element is in the window, and how far down the page the window is. */
+const inWindow = (locator) => locator.evaluate((element) => {
+  const { top, bottom } = element.getBoundingClientRect();
+  return top >= 0 && bottom <= window.innerHeight;
+});
+const toEnd = () => h(() => window.scrollTo(0, document.documentElement.scrollHeight));
+
+test("browser: each step an answer leads to is brought into view: Import after Confirm all, then what the import did", { skip }, async () => {
+  await reset();
+  await inShortWindow(async () => {
+    await dropFiles(S01());
+    assert.equal(await settle(), "first-run");
+    await button("Create account").click();
+    await button("Create account").waitFor({ state: "detached" });
+    await confirmAll().waitFor();
+    await toEnd();
+    await h(() => window.harness.setLatency(20));
+    // Pressed from the keyboard, so the window stays at the page's end, as a list too long for it leaves it.
+    await confirmAll().press("Enter");
+    await frame.locator('[data-page-step="checked"]').waitFor();
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.ok(await inWindow(frame.locator("[data-import]")), "Import is in the window");
+    assert.ok(await inWindow(frame.locator("[data-verdict]")));
+    assert.equal(await h(() => document.activeElement.getAttribute("data-page-step")), "checked", "the focus the list's button had goes with it");
+    assert.equal(await frame.getByRole("heading", { name: "Ready to import", exact: true }).count(), 1);
+    // Every list is folded away, and Import is above them.
+    assert.equal(await frame.locator("[data-summary] details[open]").count(), 0);
+    assert.equal(await frame.locator("[data-summary] details").count(), 3);
+
+    await button("Import").press("Enter");
+    await frame.locator('[data-outcome="imported"]').waitFor({ timeout: 60_000 });
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.ok(await inWindow(frame.locator('[data-outcome="imported"]')), "the files and the check above it are gone, and it's still in the window");
+  });
+});
+
+test("browser: the window stays where the user takes it", { skip }, async () => {
+  await reset();
+  await inShortWindow(async () => {
+    // A user who scrolls while the files are checked isn't brought back for the result.
+    await dropFiles(S01());
+    assert.equal(await settle(), "first-run");
+    await button("Create account").click();
+    await button("Create account").waitFor({ state: "detached" });
+    await confirmAll().waitFor();
+    await h(() => window.harness.setLatency(60));
+    await confirmAll().click();
+    await frame.locator('[data-page-step="busy"]').waitFor();
+    await tab.mouse.move(300, 200);
+    await tab.mouse.wheel(0, 5_000);
+    await frame.waitForFunction(() => window.scrollY > 0 && window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1);
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    await h(() => window.harness.setLatency(0));
+    assert.equal(await inWindow(frame.locator("[data-verdict]")), false, "the result is above the window");
+
+    // Nor is one who changes a listing in Settings, though that checks the files again.
+    await changeListing(ISIN.ETF);
+    const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+    await card.getByRole("textbox").fill("EXAMC");
+    await card.getByRole("button", { name: "Search" }).click();
+    await card.getByRole("radio", { name: /\bEXAMC\b/ }).check();
+    await card.getByRole("button", { name: "Confirm this listing" }).click();
+    await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    await settleChecked();
+    assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
+    assert.ok(await inWindow(mappingRow(ISIN.ETF).getByText("Listing changed.")), "what they did is still in view");
+  });
+});
+
 test("browser: a failed import says whether its batch is open, closed or unknown, with the way to try again", { skip }, async () => {
   await reset();
   await check(S01(), "failures: first run");
   const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
-  assert.ok(await unimportedListings.isVisible());
+  /** They're folded away, under how many there are. */
+  const listed = async (summary) => {
+    assert.equal(await unimportedListings.count(), 0);
+    await frame.locator("summary").getByText(summary, { exact: true }).click();
+    assert.ok(await unimportedListings.isVisible());
+  };
+  await listed("3 listings you can still change");
   // Before staging (step 1's zone read): nothing was left unfinished.
   await h(() => window.harness.failNext("timezone"));
   const before = await pressImport("failed before staging");
@@ -3887,7 +3982,7 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   // After staging, the status read failing too: unknown, and Wealthfolio read again.
   await frame.locator("[data-outcome]").getByRole("button", { name: "Check again" }).click();
   await settleChecked();
-  assert.ok(await unimportedListings.isVisible());
+  await listed("3 listings you can still change");
   await h(() => window.harness.failCheckImportThenStatus());
   const unknown = await pressImport("status unknown");
   assert.equal(unknown.batchOpen, "unknown");
@@ -3898,7 +3993,7 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   await settleChecked();
   const recovery = await screen();
   assert.equal(recovery.importText, "Finish the import");
-  assert.ok(await unimportedListings.isVisible());
+  await listed("3 listings, which can't change until this import is finished");
   assert.match(recovery.summary, /This import is unfinished, so Settings can't change listings/);
   assert.doesNotMatch(recovery.summary, /Settings → Confirmed listings/);
 });
@@ -3907,7 +4002,13 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   await reset();
   await check(S01(), "holdings timeout: first run");
   const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
-  assert.ok(await unimportedListings.isVisible());
+  /** They're folded away, under how many there are. */
+  const listed = async (summary) => {
+    assert.equal(await unimportedListings.count(), 0);
+    await frame.locator("summary").getByText(summary, { exact: true }).click();
+    assert.ok(await unimportedListings.isVisible());
+  };
+  await listed("3 listings you can still change");
   await h(() => window.harness.holdCalls("holdings"));
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
@@ -5001,10 +5102,12 @@ const confirmedIsins = () => h((isins) => isins.filter((isin) => window.harness.
 
 test("browser listings: Start over names what to delete first, then clears everything and starts the page again", { skip }, async () => {
   await reset();
-  assert.equal(await button("Start over…").count(), 0, "nothing is saved yet");
+  assert.equal(await frame.locator("[data-start-over]").count(), 0, "nothing is saved yet");
   const { accountId } = await imports("s01-inception", "s01");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await check(S01(), "start over: the files still shown", { firstRun: false });
+  assert.equal(await button("Start over…").count(), 0, "it's folded away until it's opened");
+  await unfoldStartOver();
   await button("Start over…").press("Enter");
   await startOverPanel().getByText("PMS · 20 imported activities", { exact: true }).waitFor();
   assert.equal(await startOverPanel().evaluate((panel) => panel === document.activeElement), true);
@@ -5013,11 +5116,12 @@ test("browser listings: Start over names what to delete first, then clears every
   await startOverPanel().getByRole("button", { name: "Close", exact: true }).press("Enter");
   assert.equal(await button("Start over…").evaluate((element) => element === document.activeElement), true);
 
+  await unfoldStartOver();
   await button("Start over…").click();
   await h((id) => window.harness.deleteAccount(id), accountId);
   const before = await h(() => window.harness.snapshot());
   // Each step takes the focus the last one's button had, and is said.
-  const heard = () => frame.locator('[data-start-over] > [role="status"]').textContent();
+  const heard = () => frame.locator('[data-start-over] [role="status"]').textContent();
   assert.equal(await heard(), "These accounts still have activities this add-on imported: PMS.");
   await startOverPanel().getByRole("button", { name: "Check again" }).press("Enter");
   await button("Clear everything").waitFor();
@@ -5052,6 +5156,7 @@ test("browser listings: Start over waits for an answer about archived accounts, 
     window.harness.deleteAccount(id);
     window.harness.addArchivedAccount("Example Archive");
   }, accountId);
+  await unfoldStartOver();
   await button("Start over…").click();
   const clear = button("Clear everything");
   await startOverPanel().getByRole("group", { name: "Archived accounts" }).getByText("Example Archive", { exact: true }).waitFor();
@@ -5063,6 +5168,7 @@ test("browser listings: Start over waits for an answer about archived accounts, 
   assert.equal((await confirmedIsins()).length, 3);
 
   // Asked again, the new list needs its own answer.
+  await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByText("Example Second Archive", { exact: true }).waitFor();
   assert.equal(await clear.isDisabled(), true);
@@ -5083,6 +5189,7 @@ test("browser listings: Start over says when it can't check what's left, and can
   await imports("s01-inception", "s01");
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   await h(() => window.harness.failNext("listAccounts"));
+  await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByText("Couldn't check what's left in Wealthfolio.", { exact: true }).waitFor();
   assert.equal(await button("Clear everything").count(), 0);
@@ -5096,9 +5203,10 @@ test("browser listings: Start over is there for saved listings the add-on can't 
   await h((isin) => { window.harness.breakListing(isin); window.harness.addArchivedAccount("Example Archive"); }, ISIN.IND);
   await button("Refresh").click();
   await frame.getByText("Couldn't read the confirmed listings.").waitFor();
+  await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByText(/all 3 confirmed listings/).waitFor();
-  assert.match(await frame.locator('[data-start-over] > [role="status"]').textContent(), /It can't see archived ones, and asks about them\.$/);
+  assert.match(await frame.locator('[data-start-over] [role="status"]').textContent(), /It can't see archived ones, and asks about them\.$/);
   await startOverPanel().getByRole("checkbox").check();
   // A Refresh that fails again still reads this again, and its answer goes.
   await button("Refresh").click();
@@ -5115,6 +5223,7 @@ test("browser listings: Start over's \"cleared\" goes once Settings reads someth
   await check(S01(), "cleared notice: first run");
   // Settings' read of the listings right after the clearing (Start over's own last look is the first) fails, so it still shows what it had.
   await h(() => window.harness.failIndexReadOnceCleared(2));
+  await unfoldStartOver();
   await button("Start over…").click();
   await button("Clear everything").click();
   const notice = frame.locator('[data-start-over-outcome="done"]');
@@ -5129,6 +5238,7 @@ test("browser listings: Start over's \"cleared\" goes once Settings reads someth
   await mappingRow(ISIN.IND).first().waitFor();
   assert.equal(await notice.count(), 0);
   // Cleared again; another tab imports. Refresh finds the account, though it can't read the listings.
+  await unfoldStartOver();
   await button("Start over…").click();
   await button("Clear everything").click();
   await notice.waitFor();
@@ -5144,11 +5254,13 @@ test("browser listings: a Start over that fails part of the way says so, and pre
   await reset();
   await check(S01(), "partial start over: first run");
   await h(() => window.harness.failNthDelete(2));
+  await unfoldStartOver();
   await button("Start over…").click();
   await button("Clear everything").click();
   await frame.locator('[data-start-over-outcome="stopped"]').getByText(/Press Start over again to finish\.$/).waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.equal((await confirmedIsins()).length, 2);
+  await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByText(/the 2 confirmed listings/).waitFor();
   await button("Clear everything").click();
@@ -5165,6 +5277,7 @@ test("browser listings: a Start over that stops leaves the re-import a changed l
   await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
   await frame.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   await h(() => window.harness.addArchivedAccount("Example Archive"));
+  await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByRole("checkbox").check();
   await h(() => window.harness.addArchivedAccount("Example Second Archive"));

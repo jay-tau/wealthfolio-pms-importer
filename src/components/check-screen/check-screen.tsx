@@ -1,8 +1,10 @@
 // The check screen (spec §8 step 3, §6): the verdict line, C1 … C11 with ticks or crosses, each
 // failing check's findings (their fixed text and positions) with what to compare or do, the refusals
 // that belong to no check, the host's own refusals, and for a drop the checks reached, what it adds,
-// by day, what it finds already there, and the listings without recorded imports (view.ts).
+// by day, what it finds already there, and the listings without recorded imports (view.ts). Import is
+// beside the verdict. When it's on, that's the next step, so what the checks found is folded away.
 
+import type { ReactNode } from "react";
 import type { CheckReport } from "../../core/index.ts";
 import type { Evaluation } from "../../host/index.ts";
 import { STATUS_LABELS, TEXT } from "./texts.ts";
@@ -39,22 +41,32 @@ function CheckItem({ c }: { c: CheckView }) {
   );
 }
 
+/** Something the reader can open: closed until then. */
+function More({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="border-t pt-3 text-sm">
+      <summary>{summary}</summary>
+      <div className="flex flex-col gap-3 pt-3">{children}</div>
+    </details>
+  );
+}
+
 /**
  * The checks of a drop. With only `report` (the parser refused the files, C1 or C2; or, `reason`
  * "period", C2's period gate refused them before anything was read), the checks after them say they
  * weren't run; with an `evaluation`, the host's refusals and the drop's summary too.
  */
-export function CheckScreen({ report, evaluation, reason = "files", onClearAsset, writing = false, hideLockingListings = false }: {
+export function CheckScreen({ report, evaluation, reason = "files", importButton, onClearAsset, writing = false }: {
   report: CheckReport;
   evaluation?: Evaluation;
   /** Why only the report shows: the files didn't read, or their period is out of range. */
   reason?: "files" | "period";
+  /** The page's Import, beside the verdict. */
+  importButton: ReactNode;
   /** Offered beside an `asset-deleted` refusal: clear that security's deleted asset. */
   onClearAsset?: (security: number) => void;
   /** Another of the page's writes is running: Clear waits for it. */
   writing?: boolean;
-  /** An import may have saved bindings since the evaluation was read. */
-  hideLockingListings?: boolean;
 }) {
   const checks = checkViews(report, evaluation);
   const other = otherViews(report, evaluation);
@@ -62,18 +74,49 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
   const v = evaluation ? verdict(evaluation) : { ok: false, text: TEXT.doesNotMatch(Math.max(1, report.checks.reduce((n, c) => n + c.findings.length, 0) + report.other.length)) };
   const s = evaluation ? summary(evaluation) : undefined;
   const parserOnly = !evaluation;
-  return (
-    <section aria-label={TEXT.checksTitle} className="flex flex-col gap-4">
-      <p role="status" data-verdict={v.ok ? "matches" : "differs"} className={`text-lg font-semibold ${v.ok ? "" : "text-destructive"}`}>
-        {v.text}
-      </p>
-      {s && <p data-period className="text-sm">{TEXT.period(s.period.from, s.period.to)}</p>}
-      {parserOnly && <p className="text-sm">{reason === "period" ? TEXT.periodRefused : TEXT.filesRefused}</p>}
-      <ul className="flex flex-col gap-2" aria-label={TEXT.checksTitle}>
-        {checks.map((c) => (
-          <CheckItem key={c.check} c={c} />
+  const importable = evaluation?.importable === true;
+  /** Import is the next step: with nothing new to add, the verdict says enough. */
+  const ready = !importable || !s ? undefined : s.recovery ? TEXT.readyToFinish : s.toAdd > 0 ? TEXT.ready : undefined;
+  const count = (status: CheckView["status"]) => checks.filter((c) => c.status === status).length;
+  const checkList = (
+    <ul className="flex flex-col gap-2" aria-label={TEXT.checksTitle}>
+      {checks.map((c) => (
+        <CheckItem key={c.check} c={c} />
+      ))}
+    </ul>
+  );
+  const totalList = evaluation && (
+    <div className="flex flex-col gap-1 text-sm">
+      <h3 className="font-medium">{TEXT.totalsTitle}</h3>
+      <ul aria-label={TEXT.totalsTitle}>
+        {totals(report).map((t) => (
+          <li key={t.label}>
+            {t.label}: {TEXT.totalStatus[t.status]}
+          </li>
         ))}
       </ul>
+    </div>
+  );
+  return (
+    <section aria-label={TEXT.checksTitle} data-summary={s ? "" : undefined} className={importable ? "flex flex-col gap-3 rounded-lg border bg-card p-4" : "flex flex-col gap-4"}>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          {ready && <h2 className="text-lg font-semibold">{ready}</h2>}
+          <p role="status" className={ready ? undefined : `text-lg font-semibold ${v.ok ? "" : "text-destructive"}`}>
+            {ready && <span aria-hidden="true">✓ </span>}<span data-verdict={v.ok ? "matches" : "differs"}>{v.text}</span>
+          </p>
+          {s && <p data-period>{TEXT.period(s.period.from, s.period.to)}</p>}
+          {s?.recovery && <p>{TEXT.recovery}</p>}
+          {s && importable && <p>{s.recovery ? TEXT.toFinish(s.toAdd) : TEXT.toAdd(s.toAdd)}</p>}
+          {s && s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
+          {s && s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
+          {s && s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
+          {!importable && <p className="text-muted-foreground">{TEXT.importDisabled}</p>}
+        </div>
+        {importButton}
+      </div>
+      {parserOnly && <p className="text-sm">{reason === "period" ? TEXT.periodRefused : TEXT.filesRefused}</p>}
+      {!importable && checkList}
       {parserOnly && <p className="text-sm text-muted-foreground">{reason === "period" ? TEXT.notCheckedPeriod : TEXT.notChecked}</p>}
       {other.length > 0 && (
         <div className="flex flex-col gap-1">
@@ -109,54 +152,33 @@ export function CheckScreen({ report, evaluation, reason = "files", onClearAsset
           </ul>
         </div>
       )}
-      {evaluation && (
-        <div className="flex flex-col gap-1 text-sm">
-          <h3 className="font-medium">{TEXT.totalsTitle}</h3>
-          <ul aria-label={TEXT.totalsTitle}>
-            {totals(report).map((t) => (
-              <li key={t.label}>
-                {t.label}: {TEXT.totalStatus[t.status]}
-              </li>
+      {!importable && totalList}
+      {importable && (
+        <More summary={TEXT.checksPassed(count("pass"), count("not-applicable"))}>
+          {checkList}
+          {totalList}
+          {s && <p className="text-muted-foreground">{s.holdingsCheck ? TEXT.holdingsAfter : TEXT.noHoldingsCheck}</p>}
+        </More>
+      )}
+      {importable && s && s.days.length > 0 && (
+        <More summary={TEXT.byDay(s.toAdd)}>
+          <ul className="list-disc ps-5">
+            {s.days.map((d) => (
+              <li key={d.day}>{TEXT.dayLine(d.day, d.count, d.kinds)}</li>
             ))}
           </ul>
-        </div>
+        </More>
       )}
-      {s && (
-        <div className="flex flex-col gap-4 text-sm" data-summary>
-          {s.recovery && <p>{TEXT.recovery}</p>}
-          {evaluation?.importable && (
-            <div className="flex flex-col gap-1">
-              <p>{TEXT.toAdd(s.toAdd)}</p>
-              {s.days.length > 0 && (
-                <ul className="list-disc ps-5">
-                  {s.days.map((d) => (
-                    <li key={d.day}>{TEXT.dayLine(d.day, d.count, d.kinds)}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-          {(s.alreadyImported > 0 || s.settlements > 0 || s.pending > 0) && (
-            <div className="flex flex-col gap-1">
-              {s.alreadyImported > 0 && <p>{TEXT.alreadyImported(s.alreadyImported)}</p>}
-              {s.settlements > 0 && <p>{TEXT.settlements(s.settlements)}</p>}
-              {s.pending > 0 && <p>{TEXT.pendingAtTo(s.pending)}</p>}
-            </div>
-          )}
-          {!hideLockingListings && s.lockingListings.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <h3 className="font-medium">{TEXT.lockingListingsTitle}</h3>
-              {/* What to do comes before the list: after a long one it reads as another item. */}
-              {(s.recovery ? [TEXT.recoveryListingsHint] : TEXT.lockingListingsHints).map((text) => <p key={text} className="text-muted-foreground">{text}</p>)}
-              <ul className="list-disc ps-5" aria-label={TEXT.lockingListingsTitle}>
-                {s.lockingListings.map(({ label, name }) => (
-                  <li key={label}>{label} — <span data-locking-listing-name>{name}</span></li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {evaluation?.importable && <p className="text-muted-foreground">{s.holdingsCheck ? TEXT.holdingsAfter : TEXT.noHoldingsCheck}</p>}
-        </div>
+      {s && s.lockingListings.length > 0 && (
+        <More summary={s.recovery ? TEXT.listingsLocked(s.lockingListings.length) : TEXT.listingsOpen(s.lockingListings.length)}>
+          {/* What to do comes before the list: after a long one it reads as another item. */}
+          {(s.recovery ? [TEXT.recoveryListingsHint] : TEXT.lockingListingsHints).map((text) => <p key={text} className="text-muted-foreground">{text}</p>)}
+          <ul className="list-disc ps-5" aria-label={TEXT.lockingListingsTitle}>
+            {s.lockingListings.map(({ label, name }) => (
+              <li key={label}>{label} — <span data-locking-listing-name>{name}</span></li>
+            ))}
+          </ul>
+        </More>
       )}
     </section>
   );

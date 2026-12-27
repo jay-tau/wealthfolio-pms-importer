@@ -88,47 +88,49 @@ export function StartOver({ deps, off, records, listings, listingsFailed, seen, 
   const heard = said?.text ?? (review === "reading" ? START_OVER.reading : review === "failed" ? START_OVER.unread
     : !shown ? "" : left.length > 0 ? START_OVER.heardLeft(left.map(({ name }) => name).join(", ")) : shown.archived.length > 0 ? START_OVER.heardArchived : START_OVER.ready);
   return (
-    <div data-start-over className="flex flex-col gap-2 border-t pt-4" onBlur={({ relatedTarget }) => { if (relatedTarget && !(relatedTarget as HTMLElement).closest("[data-start-over]")) acted.current = false; }}>
-      <h3 className="font-medium">{START_OVER.title}</h3>
-      <p className="text-sm text-muted-foreground">{START_OVER.about}</p>
-      <p role="status" className="sr-only">{heard}</p>
-      {!open && saved && <div><Button ref={button} type="button" variant="outline" disabled={off} onClick={begin}>{START_OVER.open}</Button></div>}
-      {said && <p ref={outcome} tabIndex={-1} data-start-over-outcome={said.ok ? "done" : "stopped"} className={`text-sm outline-none ${said.ok ? "" : "text-destructive"}`}>{said.text}</p>}
-      {open && (
-        <div ref={panel} role="alertdialog" aria-label={START_OVER.title} tabIndex={-1} className="flex flex-col gap-2 rounded border p-3 text-sm outline-none">
-          {review === "reading" && <p>{START_OVER.reading}</p>}
-          {review === "failed" && <p className="text-destructive">{START_OVER.unread}</p>}
-          {shown && <>
-            <p>{START_OVER.clears(shown.listings.length)}</p>
-            <p className="text-muted-foreground">{START_OVER.instead}</p>
-            {left.length > 0 && <>
-              <p className="font-medium">{START_OVER.first}</p>
-              <ul className="list-disc ps-5">
-                {left.map(({ id, name, count }) => <li key={id}><span className="whitespace-pre-wrap break-words">{name}</span> · {plural(count, "imported activity", "imported activities")}</li>)}
-              </ul>
-              <p>{START_OVER.linked}</p>
-              <p>{START_OVER.then}</p>
+    <details data-start-over className="border-t pt-4" onBlur={({ relatedTarget }) => { if (relatedTarget && !(relatedTarget as HTMLElement).closest("[data-start-over]")) acted.current = false; }}>
+      <summary><h3 className="inline font-medium">{START_OVER.title}</h3></summary>
+      <div className="flex flex-col gap-2 pt-2">
+        <p className="text-sm text-muted-foreground">{START_OVER.about}</p>
+        <p role="status" className="sr-only">{heard}</p>
+        {!open && saved && <div><Button ref={button} type="button" variant="outline" disabled={off} onClick={begin}>{START_OVER.open}</Button></div>}
+        {said && <p ref={outcome} tabIndex={-1} data-start-over-outcome={said.ok ? "done" : "stopped"} className={`text-sm outline-none ${said.ok ? "" : "text-destructive"}`}>{said.text}</p>}
+        {open && (
+          <div ref={panel} role="alertdialog" aria-label={START_OVER.title} tabIndex={-1} className="flex flex-col gap-2 rounded border p-3 text-sm outline-none">
+            {review === "reading" && <p>{START_OVER.reading}</p>}
+            {review === "failed" && <p className="text-destructive">{START_OVER.unread}</p>}
+            {shown && <>
+              <p>{START_OVER.clears(shown.listings.length)}</p>
+              <p className="text-muted-foreground">{START_OVER.instead}</p>
+              {left.length > 0 && <>
+                <p className="font-medium">{START_OVER.first}</p>
+                <ul className="list-disc ps-5">
+                  {left.map(({ id, name, count }) => <li key={id}><span className="whitespace-pre-wrap break-words">{name}</span> · {plural(count, "imported activity", "imported activities")}</li>)}
+                </ul>
+                <p>{START_OVER.linked}</p>
+                <p>{START_OVER.then}</p>
+              </>}
+              {left.length === 0 && shown.archived.length > 0 && (
+                <fieldset className="flex flex-col gap-2">
+                  <legend className="font-medium">{START_OVER.archivedTitle}</legend>
+                  <ul className="list-disc ps-5">{shown.archived.map(({ id, name }) => <li key={id} className="whitespace-pre-wrap break-words">{name}</li>)}</ul>
+                  <p>{START_OVER.archived}</p>
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" checked={!unanswered} disabled={off} onChange={(event) => setAnswered(event.currentTarget.checked ? shown : undefined)} />
+                    {START_OVER.archivedNone}
+                  </label>
+                </fieldset>
+              )}
             </>}
-            {left.length === 0 && shown.archived.length > 0 && (
-              <fieldset className="flex flex-col gap-2">
-                <legend className="font-medium">{START_OVER.archivedTitle}</legend>
-                <ul className="list-disc ps-5">{shown.archived.map(({ id, name }) => <li key={id} className="whitespace-pre-wrap break-words">{name}</li>)}</ul>
-                <p>{START_OVER.archived}</p>
-                <label className="flex items-start gap-2">
-                  <input type="checkbox" checked={!unanswered} disabled={off} onChange={(event) => setAnswered(event.currentTarget.checked ? shown : undefined)} />
-                  {START_OVER.archivedNone}
-                </label>
-              </fieldset>
-            )}
-          </>}
-          <div className="flex flex-wrap gap-2">
-            {shown && left.length === 0 && <Button type="button" variant="destructive" disabled={off || unanswered} onClick={() => void clear(shown)}>{START_OVER.clear}</Button>}
-            {review !== "reading" && (left.length > 0 || unanswered || review === "failed") &&
-              <Button type="button" variant="outline" disabled={off} onClick={begin}>{START_OVER.again}</Button>}
-            <Button type="button" variant="outline" disabled={off} onClick={() => { acted.current = true; close(); }}>{START_OVER.close}</Button>
+            <div className="flex flex-wrap gap-2">
+              {shown && left.length === 0 && <Button type="button" variant="destructive" disabled={off || unanswered} onClick={() => void clear(shown)}>{START_OVER.clear}</Button>}
+              {review !== "reading" && (left.length > 0 || unanswered || review === "failed") &&
+                <Button type="button" variant="outline" disabled={off} onClick={begin}>{START_OVER.again}</Button>}
+              <Button type="button" variant="outline" disabled={off} onClick={() => { acted.current = true; close(); }}>{START_OVER.close}</Button>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </details>
   );
 }
