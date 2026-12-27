@@ -158,9 +158,9 @@ export const TEXT = {
   totalStatus: { match: "matches", differ: "differs", unchecked: "not checked", none: "nothing to compare" },
   holdingsAfter: "After the import, the add-on waits for Wealthfolio's holdings to match the statement.",
   lockingListingsTitle: "Listings with no imported activities recorded yet",
-  lockingListings: (n: number) => `${plural(n, "listing")} with no imported activities yet`,
+  lockingListings: (n: number) => `${plural(n, "listing")} with no imported activities recorded yet`,
   lockingListingsHints: [
-    "To change one, use the icon beside its ticker under Settings → Confirmed listings.",
+    "To change one, use the icon beside its ticker under Settings → Confirmed listings. While an import is unfinished, none can change.",
     "After you import, changing one takes more steps: you'd have to delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten.",
   ],
   archivedMayHoldTrades: "There are archived accounts that may hold PMS trades.",

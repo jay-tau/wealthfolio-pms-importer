@@ -84,15 +84,16 @@ export function StartOver({ deps, off, records, listings, listingsFailed, seen, 
   const shown = typeof review === "object" ? review : undefined;
   const left = shown?.accounts.filter(({ count }) => count > 0) ?? [];
   const unanswered = shown !== undefined && shown.archived.length > 0 && answered !== shown;
-  /** What a screen reader hears: it's there before it has anything to say. */
-  const heard = said?.text ?? (review === "reading" ? START_OVER.reading : review === "failed" ? START_OVER.unread
-    : !shown ? "" : left.length > 0 ? START_OVER.heardLeft(left.map(({ name }) => name).join(", ")) : shown.archived.length > 0 ? START_OVER.heardArchived : START_OVER.ready);
+  /** What a screen reader hears of the panel: it's there before it has anything to say. */
+  const heard = said ? "" : review === "reading" ? START_OVER.reading : review === "failed" ? START_OVER.unread
+    : !shown ? "" : left.length > 0 ? START_OVER.heardLeft(left.map(({ name }) => name).join(", ")) : shown.archived.length > 0 ? START_OVER.heardArchived : START_OVER.ready;
   return (
     <div data-start-over className="flex flex-col gap-2 border-t pt-4" onBlur={({ relatedTarget }) => { if (relatedTarget && !(relatedTarget as HTMLElement).closest("[data-start-over]")) acted.current = false; }}>
       <details>
         <summary><h3 className="inline font-medium">{START_OVER.title}</h3></summary>
         <div className="flex flex-col gap-2 pt-2">
           <p className="text-sm text-muted-foreground">{START_OVER.about}</p>
+          <p role="status" data-start-over-heard className="sr-only">{heard}</p>
           {!open && saved && <div><Button ref={button} type="button" variant="outline" disabled={off} onClick={begin}>{START_OVER.open}</Button></div>}
           {open && (
             <div ref={panel} role="alertdialog" aria-label={START_OVER.title} tabIndex={-1} className="flex flex-col gap-2 rounded border p-3 text-sm outline-none">
@@ -131,8 +132,8 @@ export function StartOver({ deps, off, records, listings, listingsFailed, seen, 
           )}
         </div>
       </details>
-      {/* Outside what can be folded away: it may be closed while the clearing runs. */}
-      <p role="status" className="sr-only">{heard}</p>
+      {/* How the clearing went is outside what can be folded away: that may be closed while it runs. */}
+      <p role="status" data-start-over-said className="sr-only">{said?.text ?? ""}</p>
       {said && <p ref={outcome} tabIndex={-1} data-start-over-outcome={said.ok ? "done" : "stopped"} className={`text-sm outline-none ${said.ok ? "" : "text-destructive"}`}>{said.text}</p>}
     </div>
   );

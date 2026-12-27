@@ -79,7 +79,7 @@ interface Shown {
 }
 
 /** What went wrong with the last read or check, and how to try again. */
-type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true };
+type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true; /** As Busy's: what a check that failed had kept. */ height?: number };
 
 export function ImportPage({ deps, spawn, onCheckStart }: {
   onCheckStart?: (owner: string | undefined) => void;
@@ -165,13 +165,14 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     const statement = s.drop.statement;
     const mine = newJob();
     const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
+    const height = writing.current === "settings" ? step.current?.offsetHeight : undefined;
     setEvaluation(undefined);
     setOutcome(undefined);
     setProblem(undefined);
     setNotice(undefined);
     setOverFileCap(false);
     setClearText(undefined);
-    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged, height: writing.current === "settings" ? step.current?.offsetHeight : undefined });
+    setBusy({ kind: "checking", stage: "host", since: Date.now(), listingChanged, height });
     const onStage = (stage: ComputeStage) => live() && setBusy((b) => (b ? { ...b, stage } : b));
     const worker = compute(mine.controller.signal, onStage);
     const tracked: Compute = {
@@ -196,7 +197,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       setEvaluation(e);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
-      setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
+      setProblem({ ...(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" }), height });
     } finally {
       if (current(mine.id)) {
         job.current = undefined;
@@ -500,7 +501,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
       {/* The step the page is on, all in one place: each follows the last there. Nothing in it, no gap for it. */}
-      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16, minHeight: busy?.height }}>
+      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16, minHeight: busy?.height ?? problem?.height }}>
         {busy && (
           <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
             <span>{busy.listingChanged ? TEXT.listingRecheck : STAGE_TEXT[busy.stage]}</span>
@@ -539,7 +540,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         {parserReport && <CheckScreen report={parserReport} importButton={importButton} />}
         {periodReport && <CheckScreen report={periodReport} reason="period" importButton={importButton} />}
         {asking && (
-          <FirstRunQuestions disabled={filesDisabled} key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onDone={(id) => {
+          <FirstRunQuestions disabled={filesDisabled} key={shownId} registerReload={(reload) => { reloadQuestions.current = reload; }} deps={deps} statement={statement} isCurrent={firstRunCurrent} onBusy={firstRunTurn} onAnswer={follow} onDone={(id) => {
             // Only the first run of the drop still shown settles its account.
             if (shown.current.id !== shownId || shown.current.drop?.statement !== statement) return;
             const complete = () => {

@@ -382,7 +382,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
   // What to do about a wrong listing comes before the list, however long that is.
-  assert.match(scr.summary, /3 listings with no imported activities yetTo change one, use the icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/);
+  assert.match(scr.summary, /3 listings with no imported activities recorded yetTo change one, use the icon beside its ticker under Settings → Confirmed listings\. While an import is unfinished, none can change\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
@@ -395,7 +395,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   ].sort());
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
-  assert.doesNotMatch(redrop.summary, /with no imported activities yet/);
+  assert.doesNotMatch(redrop.summary, /with no imported activities recorded yet/);
   assert.equal(await frame.locator("[data-locking-listing-name]").count(), 0);
   assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
 
@@ -3791,7 +3791,7 @@ test("browser: a change between the check and Import shows the new check, its re
   await notice.waitFor();
   assert.equal(await notice.textContent(), "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.");
   // Said once, in the region that said the import's steps, with the new verdict after it.
-  assert.equal(await frame.locator("[data-import-said]").textContent(), `${await notice.textContent()} Ready to import. ${await frame.locator("[data-verdict]").textContent()}`);
+  assert.equal(await frame.locator("[data-import-said]").textContent(), `${await notice.textContent()} ${await frame.locator("[data-verdict]").textContent()}`);
   assert.equal(await frame.locator("[data-verdict]").evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   assert.equal(await notice.evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   await settleChecked();
@@ -3983,30 +3983,71 @@ test("browser: the window stays where the user takes it", { skip }, async () => 
     await h(() => window.harness.setLatency(0));
     assert.equal(await h(() => window.scrollY), at);
     assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().top < 0), "the result starts above the window");
+  });
+});
 
-    // Nor is one who changes a listing in Settings, though that checks the files again, whatever they've opened above.
+test("browser: a listing changed in Settings leaves everything there where it was, whether the check it starts ends or fails", { skip }, async () => {
+  await reset();
+  await check(S01(), "changed in place: first run");
+  // With Wealthfolio's styles, and everything the check folds away open: as tall as it gets.
+  await withStyles(1000, () => inShortWindow(async () => {
     for (const details of await frame.locator("[data-summary] details").all()) await unfold(details);
-    await changeListing(ISIN.ETF);
-    const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-    await card.getByRole("textbox").fill("EXAMC");
-    await card.getByRole("button", { name: "Search" }).click();
-    await card.getByRole("radio", { name: /\bEXAMC\b/ }).check();
-    // What's above keeps its height while they're checked, so nothing moves what the user looks at.
-    await h(() => {
-      const step = document.querySelector("[data-page-step]");
-      window.stepsSeen = [];
-      new MutationObserver(() => window.stepsSeen.push([step.getAttribute("data-page-step"), step.offsetHeight])).observe(step, { attributes: true, childList: true });
-    });
-    const height = await h(() => document.querySelector("[data-page-step]").offsetHeight);
-    await card.getByRole("button", { name: "Confirm this listing" }).click();
-    await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
-    await frame.locator("[data-writing]").waitFor({ state: "detached" });
-    await settleChecked();
-    const seen = await h(() => window.stepsSeen);
-    assert.deepEqual([...new Set(seen.map(([step]) => step))], ["busy", "checked"]);
-    assert.ok(seen.every(([, now]) => now === height), JSON.stringify([height, seen]));
+    const settingsAt = () => h(() => Math.round(document.querySelector('section[aria-label="Settings"]').getBoundingClientRect().top + window.scrollY));
+    const change = async (symbol) => {
+      await changeListing(ISIN.ETF);
+      const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+      await card.getByRole("textbox").fill(symbol);
+      await card.getByRole("button", { name: "Search" }).click();
+      await card.getByRole("radio", { name: new RegExp(`\\b${symbol}\\b`) }).check();
+      await h(() => {
+        const step = document.querySelector("[data-page-step]");
+        window.stepsSeen = [];
+        window.stepWatch?.disconnect();
+        window.stepWatch = new MutationObserver(() => window.stepsSeen.push([step.getAttribute("data-page-step"), step.offsetHeight]));
+        window.stepWatch.observe(step, { attributes: true, childList: true });
+      });
+      const before = [await settingsAt(), await h(() => document.querySelector("[data-page-step]").offsetHeight)];
+      await card.getByRole("button", { name: "Confirm this listing" }).click();
+      await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
+      await frame.locator("[data-writing]").waitFor({ state: "detached" });
+      const seen = await h(() => window.stepsSeen);
+      assert.ok(seen.every(([, height]) => height === before[1]), JSON.stringify([before, seen]));
+      assert.equal(await settingsAt(), before[0]);
+      assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().bottom < window.innerHeight), "the window is still at Settings");
+      return [...new Set(seen.map(([step]) => step))];
+    };
+    assert.deepEqual(await change("EXAMC"), ["busy", "checked"]);
     assert.equal(await frame.locator("[data-summary] details[open]").count(), 3, "what they opened is still open");
-    assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
+    await h(() => window.harness.failNext("timezone"));
+    assert.deepEqual(await change("EXETF"), ["busy", "problem"]);
+  }));
+});
+
+test("browser: an answer that empties the page's step still brings the check into view, and Refresh gives its focus to what it brings", { skip }, async () => {
+  await reset();
+  await dropFiles(S01());
+  assert.equal(await settle(), "first-run");
+  await confirmAll().click();
+  await frame.waitForFunction(() => document.querySelectorAll('[data-match-row][data-state="saved"]').length === 3 && !document.querySelector("[data-writing]"));
+  // The same files again: only the account is asked, once Wealthfolio can be read.
+  await h(() => window.harness.failNext("listAccounts"));
+  await dropFiles(S01());
+  const retry = frame.locator("[data-page-step]").getByRole("button", { name: "Refresh", exact: true });
+  await retry.press("Enter");
+  const create = button("Create account");
+  await create.waitFor();
+  await frame.waitForFunction(() => document.activeElement !== document.body);
+  assert.equal(await h(() => document.activeElement.closest("[data-page-step]") !== null), true);
+  await inShortWindow(async () => {
+    // Settings as long as it is with many listings from earlier imports, and the window just at the button.
+    await h(() => { document.body.style.paddingBottom = "600px"; });
+    await create.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 5));
+    await create.press("Enter");
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.ok(await inWindow(frame.locator("[data-import]")));
+    assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().top >= 0), "from its start");
+    await h(() => { document.body.style.paddingBottom = ""; });
   });
 });
 
@@ -4090,7 +4131,7 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   /** They're folded away, under how many there are. */
   const listed = async ({ opened = false } = {}) => {
     assert.equal(await unimportedListings.count(), opened ? 1 : 0);
-    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities yet", { exact: true }).click();
+    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities recorded yet", { exact: true }).click();
     assert.ok(await unimportedListings.isVisible());
   };
   const unlisted = async () => {
@@ -4130,7 +4171,7 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   /** They're folded away, under how many there are. */
   const listed = async ({ opened = false } = {}) => {
     assert.equal(await unimportedListings.count(), opened ? 1 : 0);
-    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities yet", { exact: true }).click();
+    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities recorded yet", { exact: true }).click();
     assert.ok(await unimportedListings.isVisible());
   };
   const unlisted = async () => {
@@ -5271,8 +5312,10 @@ test("browser listings: Start over names what to delete first, then clears every
   await h((id) => window.harness.deleteAccount(id), accountId);
   const before = await h(() => window.harness.snapshot());
   // Each step takes the focus the last one's button had, and is said.
-  const heard = () => frame.locator('[data-start-over] [role="status"]').textContent();
+  const heard = () => frame.locator("[data-start-over-heard]").textContent();
+  const told = () => frame.locator("[data-start-over-said]").textContent();
   assert.equal(await heard(), "These accounts still have activities this add-on imported: PMS.");
+  assert.equal(await told(), "", "what's left is said with the panel, not outside what can be folded away");
   await startOverPanel().getByRole("button", { name: "Check again" }).press("Enter");
   await button("Clear everything").waitFor();
   assert.equal(await startOverPanel().evaluate((panel) => panel === document.activeElement), true);
@@ -5289,7 +5332,7 @@ test("browser listings: Start over names what to delete first, then clears every
   await outcome.waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.match(await outcome.textContent(), /^Cleared: /);
-  assert.equal(await heard(), await outcome.textContent());
+  assert.equal(await told(), await outcome.textContent());
   assert.equal(await frame.locator("[data-start-over] summary").evaluate((element) => element === document.activeElement), true, "where the user left the focus");
   assert.deepEqual(await confirmedIsins(), []);
   await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
@@ -5362,7 +5405,7 @@ test("browser listings: Start over is there for saved listings the add-on can't 
   await unfoldStartOver();
   await button("Start over…").click();
   await startOverPanel().getByText(/all 3 confirmed listings/).waitFor();
-  assert.match(await frame.locator('[data-start-over] [role="status"]').textContent(), /It can't see archived ones, and asks about them\.$/);
+  assert.match(await frame.locator("[data-start-over-heard]").textContent(), /It can't see archived ones, and asks about them\.$/);
   await startOverPanel().getByRole("checkbox").check();
   // A Refresh that fails again still reads this again, and its answer goes.
   await button("Refresh").click();

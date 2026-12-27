@@ -96,11 +96,11 @@ const idOf = (o: object) => {
   return id;
 };
 
-export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
+export function FirstRunQuestions(props: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean; /** The user answered, or asked for another read. */ onAnswer?: () => void }) {
   return <Session key={`${idOf(props.deps)}:${idOf(props.statement)}`} {...props} />;
 }
 
-function Session({ deps, statement, disabled, registerReload, onDone, onBusy, isCurrent }: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean }) {
+function Session({ deps, statement, disabled, registerReload, onDone, onBusy, onAnswer, isCurrent }: { deps: HostDeps; statement: Statement; disabled?: boolean; registerReload?: (reload?: () => Promise<string | undefined>) => void; onDone: (accountId: string) => void; isCurrent?: () => boolean; onBusy?: (busy: boolean, account?: string) => boolean; onAnswer?: () => void }) {
   const [state, setState] = useState<FirstRunState | undefined>(undefined);
   const [loadProblem, setLoadProblem] = useState<string | undefined>(undefined);
   /** A refusal or caution about the last answer: kept through the refresh that follows it. */
@@ -143,6 +143,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     refocus.current = false;
     if (!batchButton.current || batchButton.current.style.visibility === "hidden") (recovery.current ?? questions.current)?.focus({ preventScroll: true });
   }, [batch]);
+  /** Refresh goes while it reads. What the read brings takes the focus it had, if the user hasn't put it elsewhere. */
+  const all = useRef<HTMLDivElement>(null);
+  const [retries, setRetries] = useState(0);
+  useLayoutEffect(() => {
+    if (retries > 0 && document.hasFocus() && document.activeElement === document.body) (recovery.current ?? questions.current ?? all.current)?.focus({ preventScroll: true });
+  }, [retries]);
   /** A line that left the list with the focus in it: its own card takes it, or the questions. */
   const lineLeft = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -392,6 +398,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     return next;
   }, [readOnce]);
 
+  /** The user's own Refresh. */
+  const retry = () => {
+    onAnswer?.();
+    void reload().then(() => setRetries((n) => n + 1));
+  };
+
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -448,6 +460,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   /** An answer: a write, then the state read again whatever happened. */
   const act = async (f: () => Promise<void>, reconcile = true) => {
     if (retired.current || acting.current || onBusy?.(true) === false) return;
+    onAnswer?.();
     acting.current = true;
     // A read still in flight began before this answer: its reply is dropped, and the read after the
     // answer waits for it to settle (one at a time).
@@ -508,12 +521,12 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
     );
     // The first read failed: its fixed text, and a way to read again without dropping the files again.
     return (
-      <div className="flex flex-col gap-2">
+      <div ref={all} tabIndex={-1} className="flex flex-col gap-2 outline-none">
         <p role="alert" className="text-destructive text-sm">{loadProblem}</p>
         {unconfirmedNotice}
         {unconfirmedWarning && <p className="text-sm">{unconfirmedWarning}</p>}
         <div>
-          <button type="button" className="underline text-sm" disabled={disabled || reading} onClick={() => void reload()}>
+          <button type="button" className="underline text-sm" disabled={disabled || reading} onClick={retry}>
             {READ_AGAIN}
           </button>
         </div>
@@ -783,7 +796,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
   const showReadAgain = !busy && (stale || Boolean(orphanRefusal) || pendingCreateName !== undefined);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={all} tabIndex={-1} className="flex flex-col gap-4 outline-none">
       <span role="status" className="sr-only">{batchSaid}</span>
       {lateRead && !batch && !savingInView && <CancelRead onCancel={cancelLookup} />}
       {loadProblem && <p role="alert" className="text-destructive text-sm">{loadProblem}</p>}
@@ -802,7 +815,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           {showReadAgain && stale && STALE}
           {unconfirmedWarning}
           {showReadAgain && (
-            <button type="button" className="underline" disabled={disabled || reading} onClick={() => void reload()}>
+            <button type="button" className="underline" disabled={disabled || reading} onClick={retry}>
               {READ_AGAIN}
             </button>
           )}
