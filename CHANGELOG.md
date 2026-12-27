@@ -33,6 +33,37 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.4] - 2026-12-27
+
+Fixes from testing 0.4.3: after the listings were confirmed, the page could leave you at the bottom of
+Settings with nothing imported and **Import** out of sight.
+
+### Highlights
+
+- **The page takes you to the next step.** After **Confirm all** the check's result comes into view,
+  and after **Import** its steps, then what it did. If you scroll, click or type meanwhile, the page
+  leaves you where you are. (#46)
+- **Import is beside the result.** When the files can be imported, the checks, the activities by day and
+  the listings are folded away under it. (#46)
+- **Start over is folded away** at the end of Settings, so it can't be taken for the next step. (#46)
+- **A new sidebar icon,** a briefcase, and a shorter name there: **PMS Importer**. (#46)
+
+### Upgrading
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- Bring Import into view once the listings are confirmed, and fold Start over away (#46)
+<!-- end generated: fixes -->
+
 ## [0.4.3] - 2026-12-27
 
 Fixes from testing 0.4.2: matches you could confirm without seeing them, bare import progress, two
