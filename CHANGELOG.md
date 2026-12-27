@@ -33,6 +33,46 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.3] - 2026-12-27
+
+Fixes from testing 0.4.2: matches you could confirm without seeing them, bare import progress, two
+names for changing a listing, and no clear way to start over.
+
+### Highlights
+
+- **You see every match before you confirm it.** Matched securities are now a list: the name and ISIN
+  in your statement beside the listing found, with **Confirm all** after the last one. **Change**
+  fixes one in place. While they're saved, each line is ticked where it is and nothing moves. (#41)
+- **Start over from Settings.** **Start over…** says what to delete in Wealthfolio first, then clears
+  the add-on's import history and confirmed listings. To import again with the same listings you don't
+  need it: delete the account in Wealthfolio and add its files again. (#42)
+- **Securities Wealthfolio already has are matched too.** They always had to be picked by hand before.
+  Now one is matched when both its ticker and its name agree. (#42)
+- **One way to change a listing.** The icon before each ticker always changes it. If activities are
+  already imported for it, the page first says what steps that takes. The **⋯** menu and
+  **Fix listing…** are gone. (#43)
+- **The import shows its steps.** One box ticks them off beside a single timer, and says how long the
+  import took when it's done. (#44)
+
+### Upgrading
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+- Start over from Settings, and match securities Wealthfolio already has (#42)
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- Change any listing from the one icon on its row (#43)
+- List an import's steps in one box, with one timer (#44)
+- List each match to check before Confirm all, and tick them off in place (#41)
+<!-- end generated: fixes -->
+
 ## [0.4.2] - 2026-12-26
 
 Fixes from testing 0.4.1: a page that jumped while listings were confirmed, two timers counting in
