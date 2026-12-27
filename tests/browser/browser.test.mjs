@@ -4049,9 +4049,7 @@ test("browser: an answer that empties the page's step still brings the check int
   await frame.waitForFunction(() => document.activeElement !== document.body);
   assert.equal(await button("Create account").count(), 1);
   await tab.keyboard.press("Tab");
-  // The next control is the account's, which is before the listings.
-  assert.equal(await frame.locator("[data-match-row]").first().evaluate((row) => Boolean(document.activeElement.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-  assert.equal(await h(() => document.activeElement.matches("button, input, select, textarea, a")), true);
+  assert.equal(await frame.getByRole("textbox", { name: "New account name", exact: true }).evaluate((input) => input === document.activeElement), true, "the first question's own control");
   await confirmAll().click();
   await frame.waitForFunction(() => document.querySelectorAll('[data-match-row][data-state="saved"]').length === 3 && !document.querySelector("[data-writing]"));
   // The same files again: only the account is asked, once Wealthfolio can be read.
@@ -4109,22 +4107,31 @@ test("browser: a user who leaves Settings while the files are checked again stay
     await card.getByRole("radio", { name: new RegExp(`\\b${symbol}\\b`) }).check();
     await card.getByRole("button", { name: "Confirm this listing" }).click();
   };
-  await inShortWindow(async () => {
-    // A check that fails, so the next result is much taller.
-    await h(() => window.harness.failNext("timezone"));
-    await change("EXAMC");
-    await frame.locator('[data-page-step="problem"]').waitFor();
-    await frame.locator("[data-writing]").waitFor({ state: "detached" });
-    await h(() => window.harness.holdCalls("timezone"));
-    await change("EXETF");
-    await frame.locator('[data-page-step="busy"]').waitFor();
-    await frame.waitForFunction(() => window.harness.heldCalls() > 0);
-    await h(() => window.scrollTo(0, 0));
-    await h(() => window.harness.releaseCalls());
-    await settleChecked();
-    await frame.locator("[data-writing]").waitFor({ state: "detached" });
-    assert.equal(await h(() => window.scrollY), 0);
-  });
+  const leaves = {
+    "to the page's start": () => window.scrollTo(0, 0),
+    // Only the gap before Settings is left in the window.
+    "just above Settings": () => window.scrollBy(0, document.querySelector("[data-page-step]").getBoundingClientRect().bottom - window.innerHeight + 10),
+  };
+  await withStyles(1000, () => inShortWindow(async () => {
+    for (const [where, leave] of Object.entries(leaves)) {
+      // A check that fails, so the next result is much taller.
+      await h(() => window.harness.failNext("timezone"));
+      await change("EXAMC");
+      await frame.locator('[data-page-step="problem"]').waitFor();
+      await frame.locator("[data-writing]").waitFor({ state: "detached" });
+      await h(() => window.harness.holdCalls("timezone"));
+      await change("EXETF");
+      await frame.locator('[data-page-step="busy"]').waitFor();
+      await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+      await h(leave);
+      const at = await h(() => ({ y: window.scrollY, settings: document.querySelector('section[aria-label="Settings"]').getBoundingClientRect().top >= window.innerHeight }));
+      assert.equal(at.settings, true, where);
+      await h(() => window.harness.releaseCalls());
+      await settleChecked();
+      await frame.locator("[data-writing]").waitFor({ state: "detached" });
+      assert.equal(await h(() => window.scrollY), at.y, where);
+    }
+  }, { room: 600 }));
 });
 
 test("browser: in a narrow window, with Wealthfolio's styles, Import is still in view and above what's folded away", { skip }, async () => {

@@ -46,20 +46,21 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
 }
 
 /**
- * Keeps what's below the step where it is in the window, for a change made down there that ends with a step taller or
- * shorter than the last. Call what it returns just before that step is set: the window follows it by however far that moved
- * the step's end, which counts what the browser itself made of a page that got shorter. Not if what's below isn't in the
- * window any more: then the user has left it.
+ * Keeps what follows the step in the page where it is in the window, for a change made there that ends with a step taller
+ * or shorter than the last. Call what it returns just before that step is set: the window follows by however far that
+ * moved it, which counts what the browser itself made of a page that got shorter. If none of it is in the window by
+ * then, the user has left it, and stays where they went.
  */
 export function usePlaceBelow(step: RefObject<HTMLElement | null>): () => void {
-  const end = useRef<number>(undefined);
+  const place = useRef<number>(undefined);
+  const below = useCallback(() => step.current?.nextElementSibling?.getBoundingClientRect(), [step]);
   useLayoutEffect(() => {
-    if (end.current === undefined || !step.current) return;
-    window.scrollBy(0, step.current.getBoundingClientRect().bottom - end.current);
-    end.current = undefined;
+    const box = place.current === undefined ? undefined : below();
+    if (box) window.scrollBy(0, box.top - place.current!);
+    place.current = undefined;
   });
   return useCallback(() => {
-    const bottom = step.current?.getBoundingClientRect().bottom;
-    end.current = bottom !== undefined && bottom < window.innerHeight ? bottom : undefined;
-  }, [step]);
+    const box = below();
+    place.current = box && box.top < window.innerHeight && box.bottom > 0 ? box.top : undefined;
+  }, [below]);
 }
