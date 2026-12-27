@@ -141,6 +141,25 @@ export function verdict(evaluation: Evaluation): { ok: boolean; text: string } {
   return { ok: false, text: TEXT.doesNotMatch(Math.max(1, problems)) };
 }
 
+/** The same line for a drop that was refused before Wealthfolio was read: only its report. */
+export function screenVerdict(report: Evaluation["report"], evaluation?: Evaluation): { ok: boolean; text: string } {
+  if (evaluation) return verdict(evaluation);
+  return { ok: false, text: TEXT.doesNotMatch(Math.max(1, report.checks.reduce((n, c) => n + c.findings.length, 0) + report.other.length)) };
+}
+
+/** The screen's heading when Import is the next step. With nothing new to add there's none: the verdict says enough. */
+export function readyHeading(evaluation?: Evaluation): string | undefined {
+  const a = evaluation?.importable ? evaluation.analysis : undefined;
+  if (!a) return undefined;
+  return a.batch.kind === "recovery" ? TEXT.readyToFinish : a.toSend.length > 0 ? TEXT.ready : undefined;
+}
+
+/** What a screen reader hears of the check screen: its heading and verdict. */
+export function screenSaid(report: Evaluation["report"], evaluation?: Evaluation): string {
+  const heading = readyHeading(evaluation);
+  return `${heading ? `${heading}. ` : ""}${screenVerdict(report, evaluation).text}`;
+}
+
 const KIND_ORDER = ["DEPOSIT", "BUY", "SELL", "FEE", "CREDIT"] as const;
 
 /** What an importable drop adds, grouped by day, and what it finds already there (spec §8). */

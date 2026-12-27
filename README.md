@@ -90,7 +90,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    Wealthfolio. The page lists each security with the listing it matched.
    Check the list. If one is wrong, press **Change**, pick the right listing and press **Confirm this listing** there. Then
    press **Confirm all** under the list for the rest (**Confirm this match** when there's one). Each line is ticked once it's saved and read back, and
-   **Stop** ends it after the current one. The page tells you how many securities
+   **Stop** ends it after the current one. With nothing left to answer, the page checks the files and brings the result into view, with **Import** beside it. The page tells you how many securities
    still need a pick and why a card with eligible results has no listing selected.
    Search by NSE symbol or BSE scrip code if a listing is missing.
    While the add-on reads Wealthfolio for these questions, the file controls wait. Use Cancel to stop the lookup, reconciliation, or follow-up check (**Stop**, then **Stop now**, while listings are confirmed together). The page waits up to 30 seconds for a targeted read-back after a save.
@@ -100,7 +100,8 @@ Replace `<version>` with the downloaded version in the command for your platform
    check results hide the statements' figures and the uploaded files' names. Use any file,
    record and line references shown to compare figures in the reports.
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
-   else blocks it. Review the check screen's list of traded listings with no recorded imports.
+   else blocks it, and no activity is sent to Wealthfolio until you press it. Once it's on, the checks, the activities by day and the
+   traded listings with no imported activities recorded yet are folded away under it, to open and review.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
    You can change it later too, but once it has imported activities that takes more steps.
    Settings blocks listing changes while an import is unfinished. The page lists the import's steps,
@@ -112,7 +113,7 @@ Replace `<version>` with the downloaded version in the command for your platform
    Wealthfolio didn't answer, it waits ten minutes first, and says how long is left.
 7. **Starting over.** To import everything again with the same listings, delete the account in
    Wealthfolio, which deletes everything in it, then add its files again from inception. The add-on asks which account to use and keeps your
-   confirmed listings. To clear those too, press **Start over…** at the end of Settings. It names the accounts that
+   confirmed listings. To clear those too, open **Start over** at the end of Settings and press **Start over…**. It names the accounts that
    still have this add-on's activities, to delete in Wealthfolio first (the accounts, or just those activities: deleting an activity also
    deletes any linked to it, even in other accounts). Then it clears the import history of the accounts Wealthfolio lists and every confirmed listing.
    It deletes no account or activity.
