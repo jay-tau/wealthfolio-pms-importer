@@ -224,13 +224,13 @@ const screen = () => h(() => ({
 }));
 
 /**
- * On-screen text outside the listing details allowed by spec §10, each block on a line of its own: a line ending "2026."
+ * On-screen text outside the listing details allowed by spec §10, each block and each item of a flex or grid row on a line of its own: a line ending "2026."
  * above one that starts "16 activities" doesn't say 6.16.
  */
 const screenText = () => h(() => {
   const copy = document.body.cloneNode(true);
   for (const item of copy.querySelectorAll("[data-listing-card], [data-match-names], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) item.remove();
-  for (const block of copy.querySelectorAll("p, div, section, ul, ol, li, h1, h2, h3, button, summary, details, label, legend, fieldset, option, table, tr, th, td")) {
+  for (const block of copy.querySelectorAll("p, div, section, ul, ol, li, h1, h2, h3, button, summary, details, label, legend, fieldset, option, table, tr, th, td, .flex > *, [style*=\"grid\"] > *")) {
     block.before("\n");
     block.after("\n");
   }
@@ -4212,14 +4212,15 @@ test("browser: the privacy check reads each line by itself, and a value split by
   await h(() => {
     const probe = document.createElement("div");
     probe.id = "privacy-probe";
-    probe.innerHTML = "<p>to 19/11/2026.</p><p>16 activities</p><ul><li>1<b>2.3</b>4</li><li>5</li></ul>";
+    probe.innerHTML = "<p>to 19/11/2026.</p><p>16 activities</p><ul><li>1<b>2.3</b>4</li><li>5</li></ul>"
+      + '<div class="flex"><span>7.</span><span>89</span></div><div style="display: grid"><span>9.</span><span>87</span></div>';
     document.body.append(probe);
   });
   try {
     const text = await screenText();
     assert.equal(text.includes("6.16"), false, "two lines aren't one value");
     assert.equal(text.includes("12.34"), true, "one value is, however it's marked up");
-    assert.equal(text.includes("12.345"), false);
+    assert.deepEqual(["12.345", "7.89", "9.87"].filter((value) => text.includes(value)), []);
   } finally {
     await h(() => document.getElementById("privacy-probe").remove());
   }
