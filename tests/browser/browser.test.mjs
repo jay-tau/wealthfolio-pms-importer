@@ -3879,13 +3879,19 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
   }
 });
 
-/** A window much shorter than the page, as a long list of securities makes it. */
+/**
+ * A window much shorter than the page, as a long list of securities makes it, in a browser that doesn't
+ * hold its place when what's above changes (Chromium does by itself; not every browser has that).
+ */
 async function inShortWindow(run) {
   const viewport = tab.viewportSize();
+  const anchoring = (value) => h((value) => { document.documentElement.style.overflowAnchor = value; }, value);
   await tab.setViewportSize({ width: 1000, height: 420 });
+  await anchoring("none");
   try {
     await run();
   } finally {
+    await anchoring("");
     await tab.setViewportSize(viewport);
   }
 }
@@ -3919,7 +3925,31 @@ test("browser: each step an answer leads to is brought into view: Import after C
     assert.equal(await frame.locator("[data-summary] details[open]").count(), 0);
     assert.equal(await frame.locator("[data-summary] details").count(), 3);
 
+    // The step is over: what a screen reader presses next (a click with no key or pointer) in Settings doesn't bring it back.
+    const press = (locator) => locator.evaluate((element) => element.click());
+    await press(pencil(ISIN.ETF));
+    const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+    await card.getByRole("textbox").fill("EXAMC");
+    await press(card.getByRole("button", { name: "Search" }));
+    await press(card.getByRole("radio", { name: /\bEXAMC\b/ }));
+    await toEnd();
+    await press(card.getByRole("button", { name: "Confirm this listing" }));
+    await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    await settleChecked();
+    assert.equal(await inWindow(frame.locator("[data-verdict]")), false, "a listing changed in Settings leaves the window there");
+
+    await h(() => window.harness.holdCalls("holdings"));
     await button("Import").press("Enter");
+    await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+    assert.ok(await inWindow(frame.locator('[data-page-step="import"] [aria-current="step"]')), "the step it's on is in the window");
+    assert.equal(await frame.locator("[data-verdict]").count(), 0, "the check makes way for its import");
+    // Scrolled a little meanwhile, with the import still in view.
+    await tab.mouse.move(300, 200);
+    const before = await h(() => window.scrollY);
+    await tab.mouse.wheel(0, 12);
+    await frame.waitForFunction((from) => window.scrollY > from, before);
+    await h(() => window.harness.releaseCalls());
     await frame.locator('[data-outcome="imported"]').waitFor({ timeout: 60_000 });
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
     assert.ok(await inWindow(frame.locator('[data-outcome="imported"]')), "the files and the check above it are gone, and it's still in the window");
