@@ -147,7 +147,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, on
   const all = useRef<HTMLDivElement>(null);
   const [retries, setRetries] = useState(0);
   useLayoutEffect(() => {
-    if (retries > 0 && document.hasFocus() && document.activeElement === document.body) (recovery.current ?? questions.current ?? all.current)?.focus({ preventScroll: true });
+    if (retries > 0 && document.hasFocus() && document.activeElement === document.body) (recovery.current ?? all.current)?.focus({ preventScroll: true });
   }, [retries]);
   /** A line that left the list with the focus in it: its own card takes it, or the questions. */
   const lineLeft = useRef<string>(undefined);

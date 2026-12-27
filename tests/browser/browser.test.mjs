@@ -3886,11 +3886,11 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
  * A window much shorter than the page, as a long list of securities makes it, in a browser that doesn't
  * hold its place when what's above changes (Chromium does by itself; not every browser has that).
  */
-async function inShortWindow(run, width = 1000) {
+async function inShortWindow(run, { width = 1000, height = 420, anchored = false } = {}) {
   const viewport = tab.viewportSize();
   const anchoring = (value) => h((value) => { document.documentElement.style.overflowAnchor = value; }, value);
-  await tab.setViewportSize({ width, height: 420 });
-  await anchoring("none");
+  await tab.setViewportSize({ width, height });
+  if (!anchored) await anchoring("none");
   try {
     await run();
   } finally {
@@ -3986,41 +3986,53 @@ test("browser: the window stays where the user takes it", { skip }, async () => 
   });
 });
 
-test("browser: a listing changed in Settings leaves everything there where it was, whether the check it starts ends or fails", { skip }, async () => {
+test("browser: a listing changed in Settings leaves everything there where it was, whether the check it starts ends, fails or says more", { skip }, async () => {
   await reset();
   await check(S01(), "changed in place: first run");
-  // With Wealthfolio's styles, and everything the check folds away open: as tall as it gets.
-  await withStyles(1000, () => inShortWindow(async () => {
-    for (const details of await frame.locator("[data-summary] details").all()) await unfold(details);
-    const settingsAt = () => h(() => Math.round(document.querySelector('section[aria-label="Settings"]').getBoundingClientRect().top + window.scrollY));
-    const change = async (symbol) => {
-      await changeListing(ISIN.ETF);
-      const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
-      await card.getByRole("textbox").fill(symbol);
-      await card.getByRole("button", { name: "Search" }).click();
-      await card.getByRole("radio", { name: new RegExp(`\\b${symbol}\\b`) }).check();
-      await h(() => {
-        const step = document.querySelector("[data-page-step]");
-        window.stepsSeen = [];
-        window.stepWatch?.disconnect();
-        window.stepWatch = new MutationObserver(() => window.stepsSeen.push([step.getAttribute("data-page-step"), step.offsetHeight]));
-        window.stepWatch.observe(step, { attributes: true, childList: true });
-      });
-      const before = [await settingsAt(), await h(() => document.querySelector("[data-page-step]").offsetHeight)];
-      await card.getByRole("button", { name: "Confirm this listing" }).click();
-      await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
-      await frame.locator("[data-writing]").waitFor({ state: "detached" });
-      const seen = await h(() => window.stepsSeen);
-      assert.ok(seen.every(([, height]) => height === before[1]), JSON.stringify([before, seen]));
-      assert.equal(await settingsAt(), before[0]);
-      assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().bottom < window.innerHeight), "the window is still at Settings");
-      return [...new Set(seen.map(([step]) => step))];
-    };
-    assert.deepEqual(await change("EXAMC"), ["busy", "checked"]);
-    assert.equal(await frame.locator("[data-summary] details[open]").count(), 3, "what they opened is still open");
-    await h(() => window.harness.failNext("timezone"));
-    assert.deepEqual(await change("EXETF"), ["busy", "problem"]);
-  }));
+  const change = async (symbol) => {
+    await changeListing(ISIN.ETF);
+    const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+    await card.getByRole("textbox").fill(symbol);
+    await card.getByRole("button", { name: "Search" }).click();
+    await card.getByRole("radio", { name: new RegExp(`\\b${symbol}\\b`) }).check();
+    await h(() => {
+      const step = document.querySelector("[data-page-step]");
+      window.stepsSeen = [];
+      window.stepWatch?.disconnect();
+      window.stepWatch = new MutationObserver(() => window.stepsSeen.push([step.getAttribute("data-page-step"), step.offsetHeight]));
+      window.stepWatch.observe(step, { attributes: true, childList: true });
+    });
+    // Where Settings starts, from the top of the window: all of it is below that.
+    const place = () => h(() => Math.round(document.querySelector('section[aria-label="Settings"]').getBoundingClientRect().top));
+    const confirm = card.getByRole("button", { name: "Confirm this listing" });
+    await confirm.scrollIntoViewIfNeeded();
+    const before = await place();
+    await confirm.click();
+    await mappingRow(ISIN.ETF).getByText("Listing changed.").waitFor();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.equal(await place(), before, symbol);
+    return h(() => window.stepsSeen);
+  };
+  // With Wealthfolio's styles, in a browser that holds its place by itself and in one that doesn't.
+  for (const anchored of [false, true]) {
+    await withStyles(1000, () => inShortWindow(async () => {
+      // Room below, so a card that closes doesn't bring the page's end up. (The window shows a whole card: closing one gives its row the focus, and that brings the row into view.)
+      await h(() => { document.body.style.paddingBottom = "1400px"; });
+      for (const details of await frame.locator("[data-summary] details").all()) await unfold(details);
+      const same = await change("EXAMC");
+      assert.deepEqual([...new Set(same.map(([step]) => step))], ["busy", "checked"]);
+      assert.equal(new Set(same.map(([, height]) => height)).size, 1, "it keeps its height while they're checked");
+      assert.equal(await frame.locator("[data-summary] details[open]").count(), 3, "what they opened is still open");
+      // A check that fails says much less, and the next one much more again.
+      await h(() => window.harness.failNext("timezone"));
+      const failed = await change("EXETF");
+      assert.deepEqual([failed.at(-1)[0], failed.at(-1)[1] < same.at(-1)[1] - 500], ["problem", true], JSON.stringify(failed));
+      const more = await change("EXAMC");
+      assert.deepEqual([more.at(-1)[0], more.at(-1)[1] > failed.at(-1)[1] + 500], ["checked", true], JSON.stringify(more));
+      await change("EXETF");
+      await h(() => { document.body.style.paddingBottom = ""; });
+    }, { height: 1400, anchored }));
+  }
 });
 
 test("browser: an answer that empties the page's step still brings the check into view, and Refresh gives its focus to what it brings", { skip }, async () => {
@@ -4037,7 +4049,8 @@ test("browser: an answer that empties the page's step still brings the check int
   const create = button("Create account");
   await create.waitFor();
   await frame.waitForFunction(() => document.activeElement !== document.body);
-  assert.equal(await h(() => document.activeElement.closest("[data-page-step]") !== null), true);
+  // On what holds every question, so the next Tab is the first of them.
+  assert.equal(await create.evaluate((element) => document.activeElement.contains(element)), true);
   await inShortWindow(async () => {
     // Settings as long as it is with many listings from earlier imports, and the window just at the button.
     await h(() => { document.body.style.paddingBottom = "600px"; });
@@ -4095,7 +4108,7 @@ test("browser: in a narrow window, with Wealthfolio's styles, Import is still in
       // step-in-view.ts takes a step whose first 300 pixels are in the window as in view: Import is within them, with room for a notice above.
       const { step, end } = await h(() => ({ step: document.querySelector("[data-page-step]").getBoundingClientRect().top, end: document.querySelector("[data-import]").getBoundingClientRect().bottom }));
       assert.ok(end - step < 200, String(end - step));
-    }, 320);
+    }, { width: 320 });
   });
 });
 

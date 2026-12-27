@@ -44,3 +44,16 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
   }, [step]);
   return { follow, followIfSeen };
 }
+
+/**
+ * Keeps what's below the step where it is in the window while a change made there has the files checked again. `height`
+ * is what the step took before: its least height until that check ends, and the window then moves by however much taller or shorter what follows is.
+ */
+export function usePlaceBelow(step: RefObject<HTMLElement | null>, height: number | undefined): void {
+  const held = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    const before = held.current;
+    held.current = height;
+    if (height === undefined && before !== undefined && step.current) window.scrollBy(0, step.current.offsetHeight - before);
+  }, [step, height]);
+}

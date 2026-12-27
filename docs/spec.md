@@ -1825,7 +1825,7 @@ Step 8's reading of the page:
   Import, Check again, Refresh or a deleted asset's Clear is pressed, or questions or an import the user can see end, what follows is
   brought to the top of the window unless its start is already in view, and takes the focus if what had it is gone and the add-on's frame still has it. That
   holds until a step waits for the user, or the user scrolls, clicks or types, whichever is first. A listing changed in
-  Settings checks the files again without moving the window, and that place keeps its height meanwhile.
+  Settings checks the files again without moving what's there in the window, however much taller or shorter the result is.
 - **Import.** Beside every check screen's verdict, disabled unless the evaluation is importable. While
   it runs, a box lists its steps (checking everything again, saving the plan, sending, reading back,
   waiting for the holdings when this import does, saving the import history), marks those done and the one it's on, and

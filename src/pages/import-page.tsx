@@ -34,7 +34,7 @@ import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.
 import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
 import { TEXT } from "../components/check-screen/texts.ts";
 import { ImportProgress, type Progress, progressSaid } from "../components/check-screen/import-progress.tsx";
-import { useStepInView } from "../components/step-in-view.ts";
+import { usePlaceBelow, useStepInView } from "../components/step-in-view.ts";
 import { duration, holdLeft, screenSaid } from "../components/check-screen/view.ts";
 
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
@@ -79,7 +79,7 @@ interface Shown {
 }
 
 /** What went wrong with the last read or check, and how to try again. */
-type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true; /** As Busy's: what a check that failed had kept. */ height?: number };
+type Problem = { text: string; retry: "read" | "check" | "selection"; importError?: true; };
 
 export function ImportPage({ deps, spawn, onCheckStart }: {
   onCheckStart?: (owner: string | undefined) => void;
@@ -197,7 +197,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       setEvaluation(e);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
-      setProblem({ ...(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" }), height });
+      setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
     } finally {
       if (current(mine.id)) {
         job.current = undefined;
@@ -467,6 +467,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const stage = busy ? "busy" : progress ? "import" : outcome ? "outcome" : checked ? "checked"
     : problem ? "problem" : asking ? "questions" : notice || clearText ? "notice" : "none";
   const { follow, followIfSeen } = useStepInView(step, stage, stage !== "busy" && stage !== "import");
+  usePlaceBelow(step, busy?.height);
   /** Beside every check screen's verdict, disabled unless the drop is importable. */
   const importButton = (
     <Button type="button" data-import disabled={!importable || busy !== undefined || writingNow} onClick={() => void onImport(shownId)}>
@@ -501,7 +502,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <ReportChecklist drop={drop} />
       {replacement && <p role="status">{replacement}</p>}
       {/* The step the page is on, all in one place: each follows the last there. Nothing in it, no gap for it. */}
-      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16, minHeight: busy?.height ?? problem?.height }}>
+      <div ref={step} data-page-step={stage} tabIndex={-1} className="flex flex-col gap-6 outline-none" style={stage === "none" ? { display: "contents" } : { scrollMarginTop: 16, minHeight: busy?.height }}>
         {busy && (
           <div role="status" aria-busy="true" className="flex items-center gap-3 text-sm">
             <span>{busy.listingChanged ? TEXT.listingRecheck : STAGE_TEXT[busy.stage]}</span>
