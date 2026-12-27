@@ -100,8 +100,8 @@ Replace `<version>` with the downloaded version in the command for your platform
    check results hide the statements' figures and the uploaded files' names. Use any file,
    record and line references shown to compare figures in the reports.
 5. **Import.** The button is on only when every check shows Passes or Nothing to check and nothing
-   else blocks it. Nothing is added to Wealthfolio until you press it. The checks, the activities by day and the
-   traded listings with no recorded imports are folded away under it, to open and review.
+   else blocks it, and no activity is sent to Wealthfolio until you press it. Once it's on, the checks, the activities by day and the
+   traded listings with no imported activities yet are folded away under it, to open and review.
    Check any wrong listing under **Settings → Confirmed listings** before starting a new import.
    You can change it later too, but once it has imported activities that takes more steps.
    Settings blocks listing changes while an import is unfinished. The page lists the import's steps,

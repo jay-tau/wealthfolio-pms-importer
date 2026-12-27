@@ -13,7 +13,7 @@ import { LIMITS } from "../src/wealthspectrum/limits.ts";
 import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, IMPORT_STAGES, RELEASE_OUTCOMES, START_OVER, START_OVER_OUTCOMES, STATUS_LABELS, TEXT } from "../src/components/check-screen/texts.ts";
 import { cycleSort, filterChip, filterSelection, listingStatus, listingValues, matchesFilters, setFilter, sortListings, toggleFilter, toggleFilterAll } from "../src/components/check-screen/listing-table-state.ts";
 import {
-  blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, releaseText, startOverText, summary, totals, unrecognisedFiles,
+  blockerViews, changeBlockText, changeText, checkViews, checklist, day, duration, forgetText, holdLeft, otherViews, readyHeading, releaseText, screenSaid, startOverText, summary, totals, unrecognisedFiles,
   verdict,
 } from "../src/components/check-screen/view.ts";
 import { CONFIRM_REFUSED } from "../src/components/first-run/texts.ts";
@@ -86,6 +86,13 @@ test("an importable drop: the verdict names the period's end, the summary counts
   const accountId = await answerFirstRun(w, statementOf(S01()));
   const e = await evaluateDrop(w.deps, accountId, statementOf(S01()));
   assert.deepEqual(verdict(e), { ok: true, text: "Matches the statement up to 19/11/2026" });
+  assert.equal(readyHeading(e), "Ready to import");
+  assert.equal(screenSaid(e.report, e), "Ready to import. Matches the statement up to 19/11/2026");
+  // Finishing an import says so; with nothing new to add the verdict is the heading, as it is when Import is off.
+  const analysis = e.analysis!;
+  assert.equal(readyHeading({ ...e, analysis: { ...analysis, toSend: [], batch: { ...analysis.batch, kind: "recovery" } } } as Evaluation), "Ready to finish the import");
+  assert.equal(screenSaid(e.report, { ...e, analysis: { ...analysis, toSend: [] } }), "Matches the statement up to 19/11/2026");
+  assert.equal(readyHeading({ ...e, importable: false }), undefined);
   const s = summary(e)!;
   assert.deepEqual(s.period, { from: "16/11/2026", to: "19/11/2026" });
   assert.equal(s.toAdd, 20);

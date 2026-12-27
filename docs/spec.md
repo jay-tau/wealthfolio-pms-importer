@@ -1771,9 +1771,9 @@ all does: they were checked against what's gone.
    add-on's activities in the affected accounts in Wealthfolio, and re-importing from inception the
    accounts whose saved PMS history was forgotten. On recovery the screen explains there
    that Settings blocks changes while the import is unfinished. The screen leaves out an empty
-   list. A drop that can be imported is one box headed "Ready to import" ("Ready to finish the import" on recovery): its verdict, period and
+   list. A drop that can be imported is one box headed "Ready to import" ("Ready to finish the import" on recovery; the verdict itself with nothing new to add): its verdict, period and
    counts show, and the checks with the totals block, the days and that list are each folded away under a
-   line saying how many there are. With any check failing nothing is folded away. The whole screen goes while an import
+   line saying how many there are; what the user opens stays open while the same files are checked again. With any check failing nothing is folded away. The whole screen goes while an import
    runs and after one fails, until a fresh evaluation.
 4. **Import.** One button, disabled while any check fails. Then §7.2 steps 3–4, the host check (§6)
    and a result line.
@@ -1821,9 +1821,9 @@ Step 8's reading of the page:
   time left on the session's clocks, counting down, and "Check again".
 - **The step in view.** What the page is doing, or waits for, shows in one place between the reports and
   Settings: the questions, a check that runs, its screen, an import's steps, its outcome. Confirming together can end far
-  down a list of every security, and what follows starts at the top of that place. So when the last question is answered there,
-  Import, Check again or Refresh is pressed, or an import the user can see ends, what follows is
-  brought to the top of the window unless its start is already in view, and takes the focus if what had it is gone. That
+  down a list of every security, and what follows starts at the top of that place. So when
+  Import, Check again, Refresh or a deleted asset's Clear is pressed, or questions or an import the user can see end, what follows is
+  brought to the top of the window unless its start is already in view, and takes the focus if what had it is gone and the add-on's frame still has it. That
   holds until a step waits for the user, or the user scrolls, clicks or types, whichever is first. A listing changed in
   Settings checks the files again without moving the window, and that place keeps its height meanwhile.
 - **Import.** Beside every check screen's verdict, disabled unless the evaluation is importable. While

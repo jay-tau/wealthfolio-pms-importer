@@ -120,7 +120,7 @@ const button = (name) => frame.getByRole("button", { name, exact: true });
 const unfold = async (details) => {
   if (!await details.evaluate((element) => element.open)) await details.locator("summary").click();
 };
-const unfoldStartOver = () => unfold(frame.locator("[data-start-over]"));
+const unfoldStartOver = () => unfold(frame.locator("[data-start-over] details"));
 
 async function clearThenClickOldAction(label) {
   const before = await h(() => window.harness.snapshot());
@@ -251,7 +251,7 @@ async function properties(label) {
   if (s.verdict === "matches") assert.equal(fail, false, `${label}: "Matches" beside a cross`);
   // Every refusal has a way out.
   if (s.verdict === "differs") {
-    assert.equal(await frame.getByRole("list", { name: UNIMPORTED_LISTINGS }).count(), 0, `${label}: no listing summary on a refusal`);
+    assert.equal(await frame.locator("[data-locking-listing-name]").count(), 0, `${label}: no listing summary on a refusal`);
     assert.ok(s.hints.every(Boolean), `${label}: a failing check without a way out`);
     assert.equal(s.dropEnabled, true, `${label}: the drop zone is off`);
     // Nothing is written while it shows: pressing Import (off) and waiting writes nothing.
@@ -364,7 +364,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   // Every step is said, once and in order, then the outcome.
   const said = await h(() => window.said);
   assert.deepEqual(said.slice(0, -1), [
-    "Check everything again against Wealthfolio.", "Save the import's plan.", "Send the activities to Wealthfolio.", "Read the stored activities back and check them.",
+    "Ready to import. Matches the statement up to 19/11/2026", "Check everything again against Wealthfolio.", "Save the import's plan.", "Send the activities to Wealthfolio.", "Read the stored activities back and check them.",
     "Wait for Wealthfolio's holdings to match the statement. This can take up to 2 minutes.", "Save the import history.",
   ]);
   assert.match(said.at(-1), /^Imported 20 activities in \d+ s\. Wealthfolio's holdings match the statement\. /);
@@ -382,7 +382,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
   // What to do about a wrong listing comes before the list, however long that is.
-  assert.match(scr.summary, /3 listings you can still changeTo change one, use the icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/);
+  assert.match(scr.summary, /3 listings with no imported activities yetTo change one, use the icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/);
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
@@ -395,7 +395,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   ].sort());
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
-  assert.doesNotMatch(redrop.summary, /you can still change/);
+  assert.doesNotMatch(redrop.summary, /with no imported activities yet/);
   assert.equal(await frame.locator("[data-locking-listing-name]").count(), 0);
   assert.equal((await h((id) => window.harness.record(id), accountId)).to, "2026-11-19");
 
@@ -514,6 +514,8 @@ test("browser s10 a–c: an interrupted import is held, then recovered by the sa
   const held = await refused(S01(), "s10 held", undefined, { firstRun: false });
   assert.deepEqual(held.blockers, ["import-pending"]);
   assert.match(held.hold, /About \d+ min \d\d s left/);
+  assert.match(held.summary, /An import of these files was started earlier, and isn't finished\./);
+  assert.doesNotMatch(held.summary, /These files finish an import/);
   // The countdown runs: it shows less time within two redraws. (Redrawn each second and rounded up, it can show one second twice.)
   await frame.waitForFunction((first) => {
     const seconds = (text) => { const m = /About (\d+) min (\d\d) s left/.exec(text ?? ""); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
@@ -3788,8 +3790,9 @@ test("browser: a change between the check and Import shows the new check, its re
   const notice = frame.locator("[data-rerun-notice]");
   await notice.waitFor();
   assert.equal(await notice.textContent(), "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.");
-  // Said once, in the region that said the import's steps.
-  assert.equal(await frame.locator("[data-import-said]").textContent(), await notice.textContent());
+  // Said once, in the region that said the import's steps, with the new verdict after it.
+  assert.equal(await frame.locator("[data-import-said]").textContent(), `${await notice.textContent()} Ready to import. ${await frame.locator("[data-verdict]").textContent()}`);
+  assert.equal(await frame.locator("[data-verdict]").evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   assert.equal(await notice.evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   await settleChecked();
   const s = await screen();
@@ -3883,10 +3886,10 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
  * A window much shorter than the page, as a long list of securities makes it, in a browser that doesn't
  * hold its place when what's above changes (Chromium does by itself; not every browser has that).
  */
-async function inShortWindow(run) {
+async function inShortWindow(run, width = 1000) {
   const viewport = tab.viewportSize();
   const anchoring = (value) => h((value) => { document.documentElement.style.overflowAnchor = value; }, value);
-  await tab.setViewportSize({ width: 1000, height: 420 });
+  await tab.setViewportSize({ width, height: 420 });
   await anchoring("none");
   try {
     await run();
@@ -3900,6 +3903,8 @@ const inWindow = (locator) => locator.evaluate((element) => {
   const { top, bottom } = element.getBoundingClientRect();
   return top >= 0 && bottom <= window.innerHeight;
 });
+/** Import is above everything the check folds away. */
+const importAboveFolds = () => h(() => document.querySelector("[data-import]").getBoundingClientRect().bottom <= document.querySelector("[data-summary] details").getBoundingClientRect().top);
 const toEnd = () => h(() => window.scrollTo(0, document.documentElement.scrollHeight));
 
 test("browser: each step an answer leads to is brought into view: Import after Confirm all, then what the import did", { skip }, async () => {
@@ -3924,6 +3929,7 @@ test("browser: each step an answer leads to is brought into view: Import after C
     // Every list is folded away, and Import is above them.
     assert.equal(await frame.locator("[data-summary] details[open]").count(), 0);
     assert.equal(await frame.locator("[data-summary] details").count(), 3);
+    assert.ok(await importAboveFolds());
 
     // The step is over: what a screen reader presses next (a click with no key or pointer) in Settings doesn't bring it back.
     const press = (locator) => locator.evaluate((element) => element.click());
@@ -3971,12 +3977,15 @@ test("browser: the window stays where the user takes it", { skip }, async () => 
     await tab.mouse.move(300, 200);
     await tab.mouse.wheel(0, 5_000);
     await frame.waitForFunction(() => window.scrollY > 0 && window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1);
+    const at = await h(() => window.scrollY);
     await settleChecked();
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
     await h(() => window.harness.setLatency(0));
-    assert.equal(await inWindow(frame.locator("[data-verdict]")), false, "the result is above the window");
+    assert.equal(await h(() => window.scrollY), at);
+    assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().top < 0), "the result starts above the window");
 
-    // Nor is one who changes a listing in Settings, though that checks the files again.
+    // Nor is one who changes a listing in Settings, though that checks the files again, whatever they've opened above.
+    for (const details of await frame.locator("[data-summary] details").all()) await unfold(details);
     await changeListing(ISIN.ETF);
     const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
     await card.getByRole("textbox").fill("EXAMC");
@@ -3996,7 +4005,81 @@ test("browser: the window stays where the user takes it", { skip }, async () => 
     const seen = await h(() => window.stepsSeen);
     assert.deepEqual([...new Set(seen.map(([step]) => step))], ["busy", "checked"]);
     assert.ok(seen.every(([, now]) => now === height), JSON.stringify([height, seen]));
+    assert.equal(await frame.locator("[data-summary] details[open]").count(), 3, "what they opened is still open");
     assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
+  });
+});
+
+test("browser: a user who goes to Settings while the listings are confirmed isn't brought back for the check", { skip }, async () => {
+  await reset();
+  await inShortWindow(async () => {
+    await dropFiles(S01());
+    assert.equal(await settle(), "first-run");
+    await button("Create account").click();
+    await button("Create account").waitFor({ state: "detached" });
+    await confirmAll().waitFor();
+    // Settings as long as it is with many listings from earlier imports.
+    await h(() => { document.body.style.paddingBottom = "600px"; });
+    // The last listing's write waits.
+    await h((isin) => window.harness.holdCalls("storageSet", `isin:${isin}`, "last"), ISIN.ETF);
+    await confirmAll().click();
+    await frame.waitForFunction(() => window.harness.heldCalls("last") > 0);
+    await tab.mouse.move(300, 200);
+    await tab.mouse.wheel(0, 5_000);
+    await frame.waitForFunction(() => document.querySelector("[data-page-step]").getBoundingClientRect().bottom < 0);
+    await h(() => window.harness.releaseCalls("last"));
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
+    assert.equal(await h(() => document.activeElement === document.body), true);
+    await h(() => { document.body.style.paddingBottom = ""; });
+  });
+});
+
+test("browser: in a narrow window, with Wealthfolio's styles, Import is still in view and above what's folded away", { skip }, async () => {
+  await reset();
+  await check(S01(), "narrow: first run");
+  await h(() => window.harness.failCheckImportThenStatus());
+  assert.equal((await pressImport("narrow: unfinished")).kind, "failed");
+  await h(() => window.harness.clearHooks());
+  await withStyles(320, async () => {
+    await inShortWindow(async () => {
+      await toEnd();
+      await frame.locator("[data-outcome]").getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+      await settleChecked();
+      // A recovery says more than any other: its button is the longest, too.
+      assert.equal(await frame.getByRole("heading", { name: "Ready to finish the import", exact: true }).count(), 1);
+      assert.ok(await inWindow(button("Finish the import")));
+      assert.ok(await importAboveFolds());
+      // step-in-view.ts takes a step whose first 300 pixels are in the window as in view: Import is within them, with room for a notice above.
+      const { step, end } = await h(() => ({ step: document.querySelector("[data-page-step]").getBoundingClientRect().top, end: document.querySelector("[data-import]").getBoundingClientRect().bottom }));
+      assert.ok(end - step < 200, String(end - step));
+    }, 320);
+  });
+});
+
+test("browser: clearing the last deleted asset brings the new result into view", { skip }, async () => {
+  await reset();
+  await h(() => window.harness.setBuild("web"));
+  await imports("s01-inception", "s01");
+  await h((id) => window.harness.deleteRows(id), await accountOf());
+  await accountRow().getByRole("button", { name: "Forget this account…" }).click();
+  await frame.getByRole("alertdialog", { name: "Forget this account?" }).getByRole("button", { name: "Forget it" }).click();
+  await frame.locator('section[aria-label="Settings"]').getByText(/^Forgotten/).waitFor();
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await h(() => window.harness.deleteAsset(window.harness.assetIdOf("EXIND")));
+  await check(S01(), "deleted asset, before Clear", { firstRun: false });
+  await inShortWindow(async () => {
+    const clear = button("Clear the deleted asset from this security's listing");
+    await clear.scrollIntoViewIfNeeded();
+    assert.equal(await inWindow(frame.locator("[data-import]")), false, "the refusal is below every check");
+    await clear.press("Enter");
+    await clear.waitFor({ state: "detached" });
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.ok(await inWindow(frame.locator("[data-import]")));
+    assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().top >= 0), "from its start");
+    assert.equal(await frame.locator("[data-import]").isEnabled(), true);
   });
 });
 
@@ -4005,23 +4088,26 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   await check(S01(), "failures: first run");
   const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
   /** They're folded away, under how many there are. */
-  const listed = async (summary) => {
-    assert.equal(await unimportedListings.count(), 0);
-    await frame.locator("summary").getByText(summary, { exact: true }).click();
+  const listed = async ({ opened = false } = {}) => {
+    assert.equal(await unimportedListings.count(), opened ? 1 : 0);
+    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities yet", { exact: true }).click();
     assert.ok(await unimportedListings.isVisible());
   };
-  await listed("3 listings you can still change");
+  const unlisted = async () => {
+    assert.equal(await frame.locator("[data-locking-listing-name], [data-verdict], [data-import]").count(), 0);
+  };
+  await listed();
   // Before staging (step 1's zone read): nothing was left unfinished.
   await h(() => window.harness.failNext("timezone"));
   const before = await pressImport("failed before staging");
   assert.equal(before.batchOpen, "false");
   assert.match(before.text, /Nothing was left unfinished\./);
-  assert.equal(await unimportedListings.count(), 0);
+  await unlisted();
   assert.equal(await frame.locator("[data-outcome]").getByRole("button", { name: "Check again" }).count(), 1);
   // After staging, the status read failing too: unknown, and Wealthfolio read again.
   await frame.locator("[data-outcome]").getByRole("button", { name: "Check again" }).click();
   await settleChecked();
-  await listed("3 listings you can still change");
+  await listed({ opened: true }); // the same files, so what was opened stays open
   await h(() => window.harness.failCheckImportThenStatus());
   const unknown = await pressImport("status unknown");
   assert.equal(unknown.batchOpen, "unknown");
@@ -4032,7 +4118,7 @@ test("browser: a failed import says whether its batch is open, closed or unknown
   await settleChecked();
   const recovery = await screen();
   assert.equal(recovery.importText, "Finish the import");
-  await listed("3 listings, which can't change until this import is finished");
+  await listed({ opened: true }); // the same files, so what was opened stays open
   assert.match(recovery.summary, /This import is unfinished, so Settings can't change listings/);
   assert.doesNotMatch(recovery.summary, /Settings → Confirmed listings/);
 });
@@ -4042,25 +4128,28 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   await check(S01(), "holdings timeout: first run");
   const unimportedListings = frame.getByRole("list", { name: UNIMPORTED_LISTINGS });
   /** They're folded away, under how many there are. */
-  const listed = async (summary) => {
-    assert.equal(await unimportedListings.count(), 0);
-    await frame.locator("summary").getByText(summary, { exact: true }).click();
+  const listed = async ({ opened = false } = {}) => {
+    assert.equal(await unimportedListings.count(), opened ? 1 : 0);
+    if (!opened) await frame.locator("summary").getByText("3 listings with no imported activities yet", { exact: true }).click();
     assert.ok(await unimportedListings.isVisible());
   };
-  await listed("3 listings you can still change");
+  const unlisted = async () => {
+    assert.equal(await frame.locator("[data-locking-listing-name], [data-verdict], [data-import]").count(), 0);
+  };
+  await listed();
   await h(() => window.harness.holdCalls("holdings"));
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
   assert.ok((await h((isin) => window.harness.mapping(isin), ISIN.IND)).assetId);
-  assert.equal(await unimportedListings.count(), 0);
+  await unlisted();
   await h(() => { window.harness.advance(120_001); window.harness.releaseCalls(); });
   const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
   await failed.waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
-  assert.equal(await unimportedListings.count(), 0);
+  await unlisted();
   await failed.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
-  assert.equal(await unimportedListings.count(), 0);
+  assert.equal(await frame.locator("[data-locking-listing-name]").count(), 0);
 });
 
 test("browser: an import lists its steps and how long it has run, its only count, through the wait for the holdings", { skip }, async () => {
@@ -4076,9 +4165,9 @@ test("browser: an import lists its steps and how long it has run, its only count
   const slow = frame.locator("[data-slow-wait]");
   const steps = () => frame.locator("[data-step]").evaluateAll((all) => all.map((s) => [s.dataset.step, s.getAttribute("aria-current") ?? (s.textContent.includes("(done)") ? "done" : "")].join(" ").trim()));
   const waiting = frame.locator('[data-step="wait"]');
-  // What a screen reader hears, in a region that's there, and empty, before the import starts.
+  // What a screen reader hears, in a region that's there before the import starts.
   const heard = () => h(() => window.heard.splice(0));
-  assert.equal(await frame.locator('[data-import-said][role="status"]').textContent(), "");
+  assert.equal(await frame.locator('[data-import-said][role="status"]').textContent(), `Ready to import. ${await frame.locator("[data-verdict]").textContent()}`);
   await h(() => {
     window.heard = [];
     const said = document.querySelector("[data-import-said]");
@@ -4369,6 +4458,28 @@ test("browser: a long analysis leaves the page responsive and cancellable; drops
   assert.ok(Date.now() - t0 < 2_000);
   assert.equal((await h(() => window.harness.workers())).live, 0);
   assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check shows no result");
+  // Files dropped while a Settings change is saved are refused for as long as that takes, and the cancelled check can still be started again.
+  await changeListing(ISIN.ETF);
+  const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXAMC");
+  await card.getByRole("button", { name: "Search" }).click();
+  await card.getByRole("radio", { name: /\bEXAMC\b/ }).check();
+  await h(() => window.harness.holdCalls("storageSet"));
+  await card.getByRole("button", { name: "Confirm this listing" }).click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  const refused = frame.locator('[role="status"]').filter({ hasText: "Wait until the current operation finishes before adding files." });
+  assert.equal(await refused.count(), 0);
+  await h(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["made,up"], "example.csv"));
+    document.querySelector('[aria-label="Drop zone"]').dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
+  });
+  await refused.waitFor();
+  await h(() => window.harness.releaseCalls());
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  await refused.waitFor({ state: "detached" });
+  assert.equal(await frame.locator("[data-verdict]").count(), 0, "a cancelled check isn't started by the change");
+  assert.equal(await frame.getByText("Stopped. Your files are still selected.").count(), 1);
   // Check again restarts it, and only Cancel can end that check.
   await button("Check again").click();
   await frame.getByText("Pairing the Bank Book with the trades and replaying the lots…").waitFor({ timeout: 30_000 });
@@ -5167,13 +5278,19 @@ test("browser listings: Start over names what to delete first, then clears every
   assert.equal(await startOverPanel().evaluate((panel) => panel === document.activeElement), true);
   assert.equal(await heard(), "No activity this add-on imported is left in Wealthfolio's accounts.");
   assert.equal(await h(() => window.harness.snapshot()), before, "looking changes nothing");
+  // Folded away while it clears, it still says how that went.
+  await h(() => window.harness.holdCalls("storageDelete"));
   await button("Clear everything").press("Enter");
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await frame.locator("[data-start-over] summary").press("Enter");
+  assert.equal(await startOverPanel().count(), 0);
+  await h(() => window.harness.releaseCalls());
   const outcome = frame.locator('[data-start-over-outcome="done"]');
   await outcome.waitFor();
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
   assert.match(await outcome.textContent(), /^Cleared: /);
   assert.equal(await heard(), await outcome.textContent());
-  assert.equal(await outcome.evaluate((element) => element === document.activeElement), true);
+  assert.equal(await frame.locator("[data-start-over] summary").evaluate((element) => element === document.activeElement), true, "where the user left the focus");
   assert.deepEqual(await confirmedIsins(), []);
   await frame.getByRole("list", { name: "Selected files" }).waitFor({ state: "detached" });
   assert.equal(await frame.locator("[data-verdict]").count(), 0);

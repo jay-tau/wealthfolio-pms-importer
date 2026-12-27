@@ -29,13 +29,13 @@ import type { ReportKind } from "../wealthspectrum/problems.ts";
 import { REPORT_NAMES } from "../wealthspectrum/problems.ts";
 import type { Drop } from "../wealthspectrum/index.ts";
 import { FirstRunQuestions } from "../components/first-run/index.ts";
-import { CheckScreen } from "../components/check-screen/check-screen.tsx";
+import { CheckScreen, type Folded } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
 import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
 import { TEXT } from "../components/check-screen/texts.ts";
 import { ImportProgress, type Progress, progressSaid } from "../components/check-screen/import-progress.tsx";
 import { useStepInView } from "../components/step-in-view.ts";
-import { duration, holdLeft } from "../components/check-screen/view.ts";
+import { duration, holdLeft, screenSaid } from "../components/check-screen/view.ts";
 
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
 const errorText = (e: unknown) => (e instanceof HostError ? e.message : "Wealthfolio couldn't be reached. Try again.");
@@ -227,8 +227,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       if (!live()) return;
       if (account) {
         shown.current.accountId = account;
-        // The last question was answered on its own card or line (a Settings change that settles it leaves the user there).
-        if (options.account) follow();
+        // The questions themselves settled it (a Settings change that does leaves the user there).
+        if (options.account) followIfSeen();
         setAccountId(account);
       }
       if ((account || options.recheck) && !shown.current.cancelled && !shown.current.imported) {
@@ -240,11 +240,15 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   }, [check]);
 
   const [overFileCap, setOverFileCap] = useState(false);
+  /** Files were dropped while the page works: said until it's done. */
+  const [dropRefused, setDropRefused] = useState(false);
+  /** What the check screen folds away and the user opened, for the files shown. */
+  const [opened, setOpened] = useState<ReadonlySet<Folded>>(new Set());
   const retrySelection = useRef<(() => void) | undefined>(undefined);
   const onFiles = useCallback(async function selectFiles(files: File[], remove?: string) {
     // Nothing is dropped while one of the page's writes runs (the drop zone is off too).
     if (job.current || writing.current !== undefined) {
-      if (files.length) setNotice(TEXT.dropDisabled);
+      if (files.length) setDropRefused(true);
       return;
     }
     if (selected.current.length + files.length > LIMITS.listedFiles) {
@@ -265,6 +269,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     setNotice(undefined);
     setProblem(undefined);
     setClearText(undefined);
+    setOpened(new Set());
     setBusy({ kind: "reading", stage: "read", since: Date.now() });
     const live = () => current(mine.id) && shown.current.id === dropId && !mine.controller.signal.aborted;
     try {
@@ -405,6 +410,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const onClearAsset = async (dropId: number, security: number) => {
     if (shown.current.id !== dropId) return;
     if (!evaluation || !claimTurn("clear")) return;
+    follow();
     setClearing(true);
     let recheck = false;
     const isin = evaluation.isins[security];
@@ -449,12 +455,15 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
   const writingNow = firstRunBusy || importing || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
+  useLayoutEffect(() => setDropRefused(false), [filesDisabled]);
   /** Why an import stopped at its own check of everything, with nothing imported. */
   const rerunNotice = notice === TEXT.changed || notice === TEXT.refusedOnRerun;
   const now = deps.clock.monotonic();
+  /** What the check screen on the page reports. */
+  const checked = evaluation?.report ?? parserReport ?? periodReport;
   const asking = statement !== undefined && !periodReport && accountId === undefined;
   /** The step the page is on. A check or an import that runs isn't where it rests: the next follows by itself. */
-  const stage = busy ? "busy" : progress ? "import" : outcome ? "outcome" : evaluation || parserReport || periodReport ? "checked"
+  const stage = busy ? "busy" : progress ? "import" : outcome ? "outcome" : checked ? "checked"
     : problem ? "problem" : asking ? "questions" : notice || clearText ? "notice" : "none";
   const { follow, followIfSeen } = useStepInView(step, stage, stage !== "busy" && stage !== "import");
   /** Beside every check screen's verdict, disabled unless the drop is importable. */
@@ -469,6 +478,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       <h1 className="text-2xl font-semibold">{TEXT.title}</h1>
       <DropZone disabled={filesDisabled} onFiles={(f) => void onFiles(f)} />
       {overFileCap && <p role="status">Too many files. Remove some before adding more.</p>}
+      {dropRefused && <p role="status" className="text-sm">{TEXT.dropDisabled}</p>}
       {shownFiles.length > 0 && (
         <ul aria-label="Selected files">
           {shownFiles.map(({ digest, kind }, index) => (
@@ -509,16 +519,21 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
             {(problem.retry === "selection" || (statement && accountId !== undefined)) && !busy && (
               <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={() => {
                 if (shown.current.id !== shownId || job.current || writing.current) return;
-                if (problem.retry === "selection") retrySelection.current?.();
+                if (problem.retry === "selection") {
+                  follow();
+                  retrySelection.current?.();
+                }
                 else checkAgain();
               }}>{problem.retry === "read" ? TEXT.readAgain : TEXT.checkAgain}</Button></div>
             )}
           </div>
         )}
         {progress && <ImportProgress progress={progress} now={now} />}
-        {/* There before it has anything to say: a screen reader can miss a status that arrives with its text. */}
+        {/* The check's verdict, the import's steps and its outcome, as a screen reader hears them. There before it has
+            anything to say: one can miss a status that arrives with its text. */}
         <p role="status" data-import-said className="sr-only">
-          {progress ? progressSaid(progress, now) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ") : rerunNotice ? notice : ""}
+          {progress ? progressSaid(progress, now) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ")
+            : [rerunNotice ? notice : "", checked && !outcome ? screenSaid(checked, evaluation) : ""].filter(Boolean).join(" ")}
         </p>
         {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} took={outcome.took} onCheckAgain={checkAgain} writing={filesDisabled} />}
         {parserReport && <CheckScreen report={parserReport} importButton={importButton} />}
@@ -530,7 +545,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
             const complete = () => {
               if (shown.current.id !== shownId) return;
               shown.current.accountId = id;
-              follow();
+              followIfSeen();
               setAccountId(id);
               void check(shownId);
             };
@@ -538,7 +553,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           }} />
         )}
         {/* It makes way for its import, and for how that failed: by then the import may have changed what it says. */}
-        {evaluation && !progress && !outcome && <CheckScreen report={evaluation.report} evaluation={evaluation} importButton={importButton}
+        {evaluation && !progress && !outcome && <CheckScreen report={evaluation.report} evaluation={evaluation} importButton={importButton} opened={opened}
+          onToggle={(name, open) => setOpened((before) => before.has(name) === open ? before : new Set(open ? [...before, name] : [...before].filter((n) => n !== name)))}
           onClearAsset={(s) => void onClearAsset(shownId, s)} writing={writingNow} />}
         {clearText && <p role="status" className="text-sm">{clearText}</p>}
         {evaluation && left !== undefined && (

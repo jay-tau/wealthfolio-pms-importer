@@ -4,13 +4,13 @@
 
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
-/** How much of a step has to be on screen for it to count as in view: its first lines and its button. */
-const ENOUGH = 240;
+/** How much of a step has to be on screen for it to count as in view: a check's notice, heading, verdict and Import, in a narrow window too. */
+const ENOUGH = 300;
 
 export interface StepInView {
-  /** The step on screen was ended by the user's own action there: what follows is brought into view, until a step rests or the user does something else. */
+  /** The user's own action there ends the step: what follows is brought into view, until a step rests or the user does something else. */
   follow: () => void;
-  /** As `follow`, but only when the step is on screen: for one that ended by itself. */
+  /** As `follow`, but only when the step is on screen: for one that ends some time after what the user did, who may have left it. */
   followIfSeen: () => void;
 }
 
@@ -23,7 +23,8 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
   const following = useRef(false);
   useEffect(() => {
     const stop = () => { following.current = false; };
-    const own = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    // (A click comes without the others from a screen reader. What it presses can still follow: this hears it first.)
+    const own = ["wheel", "touchmove", "pointerdown", "keydown", "click"] as const;
     for (const type of own) window.addEventListener(type, stop, { capture: true, passive: true });
     return () => { for (const type of own) window.removeEventListener(type, stop, { capture: true }); };
   }, []);
@@ -33,8 +34,8 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
     if (rests) following.current = false;
     const { top, height } = element.getBoundingClientRect();
     if (top < 0 || top + Math.min(height, ENOUGH) > window.innerHeight) element.scrollIntoView({ block: "start" });
-    // What had the focus went with the last step.
-    if (!document.activeElement || document.activeElement === document.body) element.focus({ preventScroll: true });
+    // What had the focus went with the last step. (Never taken from Wealthfolio's own page, outside this frame.)
+    if (document.hasFocus() && (!document.activeElement || document.activeElement === document.body)) element.focus({ preventScroll: true });
   }, [step, stage, rests]);
   const follow = useCallback(() => { following.current = true; }, []);
   const followIfSeen = useCallback(() => {
