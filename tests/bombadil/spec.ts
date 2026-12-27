@@ -34,10 +34,17 @@ const hintless = extract((s) => [...s.document.querySelectorAll('[data-check][da
 const dropOn = extract((s) => !(s.document.querySelector('input[type="file"]') as HTMLInputElement | null)?.disabled);
 /** Writes Wealthfolio saw while a refusal showed and no settings action ran (the harness counts them). */
 const refusedWrites = extract((s) => (s.window as unknown as { harness: { refusedWrites(): number } }).harness.refusedWrites());
-/** The visible text outside the listing details allowed by spec §10. */
+/**
+ * The visible text outside the listing details allowed by spec §10, each block on a line of its own: a line ending "2026."
+ * above one that starts "16 activities" doesn't say 6.16.
+ */
 const text = extract((s) => {
   const copy = s.document.body.cloneNode(true) as HTMLElement;
   for (const e of copy.querySelectorAll("[data-listing-card], [data-match-names], [data-mapping], [data-mapping-detail], [data-mapping-notice], [data-locking-listing-name], [data-listing-filter-value], script, style")) e.remove();
+  for (const e of copy.querySelectorAll("p, div, section, ul, ol, li, h1, h2, h3, button, summary, details, label, legend, fieldset, option, table, tr, th, td")) {
+    e.before("\n");
+    e.after("\n");
+  }
   return copy.textContent ?? "";
 });
 /** An import refused for the listing's spelling, and what Settings offers then. */
