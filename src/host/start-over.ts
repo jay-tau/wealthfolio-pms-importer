@@ -131,7 +131,7 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
   let cleared = 0;
   try {
     // No history goes unless every one left can, and nothing imported is left in any account: asked before each.
-    const shown = new Map(review.records);
+    let shown = review.records;
     for (;;) {
       const now = await readLeft(deps, true);
       if ("kind" in now) return { ...now, cleared };
@@ -144,8 +144,8 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
       if (!next) break;
       const { id, name } = next;
       const outcome = await forgetAccount(deps, id, { expected: shown.get(id) });
-      // Found again, it's another's.
-      shown.delete(id);
+      // From now on, what this pass found but this one: a history cleared, or gone by now, is another tab's if it's found again.
+      shown = new Map([...now.records].filter(([other]) => other !== id));
       if (outcome.kind === "stopped") return { kind: "stopped", reason: "changed", cleared };
       // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
       if (outcome.kind === "activities-remain") return { kind: "stopped", reason: "activities-remain", cleared };

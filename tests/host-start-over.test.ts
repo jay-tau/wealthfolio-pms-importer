@@ -258,7 +258,7 @@ test("Start over: everything is asked again before each further account's histor
 });
 
 test("Start over: only the histories shown are cleared: one saved or changed since stops it before anything goes", async () => {
-  for (const change of ["staged again", "staged in another", "forgotten"] as const) {
+  for (const change of ["staged again", "staged in another", "forgotten", "forgotten, then back"] as const) {
     const f = await imported();
     f.deleteImports(f.id);
     const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
@@ -267,11 +267,18 @@ test("Start over: only the histories shown are cleared: one saved or changed sin
     const review = (await reviewStartOver(f.deps))!;
     // Another tab stages an import, which has sent nothing yet, or forgets the account.
     const staged = serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } });
-    if (change === "forgotten") f.host.storage.delete(accountKey(other.id));
+    if (change.startsWith("forgotten")) f.host.storage.delete(accountKey(other.id));
     else f.host.storage.set(accountKey(other.id), staged);
     const before = f.host.snapshot();
     if (change === "forgotten") {
       assert.deepEqual(await startOver(f.deps, review), { kind: "done", cleared: 3 });
+      continue;
+    }
+    if (change === "forgotten, then back") {
+      // Seen gone, it's written again by another tab, just as it was, once the first account's history has gone.
+      f.host.hooks.push((e) => { if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(f.id)) f.host.storage.set(accountKey(other.id), saved); });
+      assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "changed", cleared: 0 });
+      assert.equal(f.host.storage.get(accountKey(other.id)), saved);
       continue;
     }
     assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "changed", cleared: 0 }, change);
