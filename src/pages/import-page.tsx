@@ -14,6 +14,7 @@
 
 import { readWithinDeadline } from "../host/read-deadline.ts";
 import { Button } from "@wealthfolio/ui";
+import { CircleCheck } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Compute, type ComputeStage, inlineCompute } from "../analysis/compute.ts";
 import { AnalysisFailed, Cancelled, type WorkerLike, workerCompute } from "../analysis/worker-client.ts";
@@ -31,7 +32,8 @@ import { FirstRunQuestions } from "../components/first-run/index.ts";
 import { CheckScreen } from "../components/check-screen/check-screen.tsx";
 import { DropZone, ReportChecklist } from "../components/check-screen/drop-zone.tsx";
 import { SettingsPanel, type SettingsRefresh } from "../components/check-screen/settings-panel.tsx";
-import { IMPORT_STAGES, TEXT } from "../components/check-screen/texts.ts";
+import { TEXT } from "../components/check-screen/texts.ts";
+import { ImportProgress, type Progress, progressSaid } from "../components/check-screen/import-progress.tsx";
 import { duration, holdLeft } from "../components/check-screen/view.ts";
 
 /** A fixed text for an error: a host error's own, or a fixed sentence (never a thrown value's text). */
@@ -50,28 +52,6 @@ async function digestFile(file: File, signal: AbortSignal): Promise<string> {
     hash = sha256Bytes(block);
   }
   return `${file.size}:${hash.join(",")}`;
-}
-
-/** The running import's stage, and when the import and that stage began. */
-type Progress = { stage: ImportStage; since: number; stageSince: number };
-/** A wait for Wealthfolio's holdings this long gets a line saying so. */
-const SLOW_WAIT_MS = 30_000;
-
-/** The import's stage and running time: one count, going up. The time is outside the status region, so a screen reader
- * hears each stage once, not every second. */
-function ImportProgress({ progress, now }: { progress: Progress; now: number }) {
-  const slow = progress.stage === "wait" && now - progress.stageSince >= SLOW_WAIT_MS;
-  return (
-    <div className="flex flex-col gap-1 text-sm">
-      <div role="status" data-stage={progress.stage} className="flex flex-col gap-1">
-        <p>{IMPORT_STAGES[progress.stage]}…</p>
-        {slow && <p data-slow-wait>{TEXT.slowWait}</p>}
-      </div>
-      <p className="text-muted-foreground tabular-nums" data-import-elapsed>
-        {TEXT.importElapsed(TEXT.elapsed(Math.floor((now - progress.since) / 1000)))}
-      </p>
-    </div>
-  );
 }
 
 type Entry = { digest: string; file?: File; kind?: ReportKind | undefined };
@@ -112,7 +92,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const [importing, setImporting] = useState(false);
   /** The import itself, while it runs. */
   const [progress, setProgress] = useState<Progress | undefined>(undefined);
-  const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number } | undefined>(undefined);
+  const [outcome, setOutcome] = useState<{ value: ImportOutcome; dropId: number; took: number } | undefined>(undefined);
   const [clearText, setClearText] = useState<string | undefined>(undefined);
   /** A Settings action is writing: Import waits for it (and Settings for an import). */
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -360,7 +340,13 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
     if (!evaluation?.importable || !claimTurn("import")) return;
     let followUpDropId = dropId;
     const since = deps.clock.monotonic();
-    const onStage = (stage: ImportStage) => setProgress({ stage, since, stageSince: deps.clock.monotonic() });
+    const waits = evaluation.analysis?.holdingsCheck === true;
+    const sends = Boolean(evaluation.analysis?.toSend.length);
+    let waited = false;
+    const onStage = (stage: ImportStage) => {
+      setProgress({ stage, since, stageSince: deps.clock.monotonic(), sends, waits, waited });
+      if (stage === "wait") waited = true;
+    };
     setImporting(true);
     onStage("rerun");
     setOutcome(undefined);
@@ -388,7 +374,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           setEvaluation(undefined);
           setClearText(undefined);
         }
-        setOutcome({ value: o, dropId });
+        setOutcome({ value: o, dropId, took: Math.floor((deps.clock.monotonic() - since) / 1000) });
       }
     } catch (e) {
       if (shown.current.id === dropId) {
@@ -453,6 +439,9 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   }, [firstRunCurrent, claimTurn, finishTurn, shownId]);
   const writingNow = firstRunBusy || importing || settingsBusy || clearing;
   const filesDisabled = writingNow || busy !== undefined;
+  /** Why an import stopped at its own check of everything, with nothing imported. */
+  const rerunNotice = notice === TEXT.changed || notice === TEXT.refusedOnRerun;
+  const now = deps.clock.monotonic();
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6" data-drop-id={shownId} data-writing={writingNow ? "" : undefined}>
@@ -486,7 +475,8 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           <Button type="button" variant="outline" onClick={() => cancel(busy.kind, shownId)}>{TEXT.cancel}</Button>
         </div>
       )}
-      {notice && <p role="status" className="text-sm" data-rerun-notice={notice === TEXT.changed || notice === TEXT.refusedOnRerun ? "" : undefined}>{notice}</p>}
+      {/* What stopped an import is said where its steps were (below). */}
+      {notice && <p role={rerunNotice ? undefined : "status"} className="text-sm" data-rerun-notice={rerunNotice ? "" : undefined}>{notice}</p>}
       {notice === TEXT.cancelled && selected.current.length > 0 && (
         <div><Button type="button" variant="outline" disabled={filesDisabled} onClick={checkAgain}>{TEXT.checkAgain}</Button></div>
       )}
@@ -537,8 +527,12 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
           {!importable && <p className="text-sm text-muted-foreground">{TEXT.importDisabled}</p>}
         </div>
       )}
-      {progress && <ImportProgress progress={progress} now={deps.clock.monotonic()} />}
-      {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} onCheckAgain={checkAgain} writing={filesDisabled} />}
+      {progress && <ImportProgress progress={progress} now={now} />}
+      {/* There before it has anything to say: a screen reader can miss a status that arrives with its text. */}
+      <p role="status" data-import-said className="sr-only">
+        {progress ? progressSaid(progress, now) : outcome?.value.kind === "imported" ? importedText(outcome.value, outcome.took).join(" ") : rerunNotice ? notice : ""}
+      </p>
+      {outcome && <Outcome outcome={outcome.value} dropId={outcome.dropId} took={outcome.took} onCheckAgain={checkAgain} writing={filesDisabled} />}
       <SettingsPanel
         deps={deps}
         disabled={filesDisabled}
@@ -562,12 +556,20 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   );
 }
 
-function Outcome({ outcome, dropId, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; onCheckAgain: () => void; writing: boolean }) {
+/** A finished import's outcome: how many activities and how long, whether the holdings matched, and what comes next. */
+const importedText = ({ sent, holdingsChecked }: Extract<ImportOutcome, { kind: "imported" }>, took: number) =>
+  [TEXT.imported(sent, TEXT.elapsed(took)), ...(holdingsChecked ? [TEXT.holdingsMatched] : []), TEXT.importedNext];
+
+function Outcome({ outcome, dropId, took, onCheckAgain, writing }: { outcome: ImportOutcome; dropId: number; /** Seconds since Import was pressed. */ took: number; onCheckAgain: () => void; writing: boolean }) {
   if (outcome.kind === "imported") {
+    const [title, ...rest] = importedText(outcome, took);
     return (
-      <div role="status" data-outcome="imported" data-outcome-drop-id={dropId} className="flex flex-col gap-1 text-sm">
-        <p className="font-medium">{TEXT.imported(outcome.sent)}</p>
-        {outcome.holdingsChecked && <p>{TEXT.holdingsMatched}</p>}
+      <div data-outcome="imported" data-outcome-drop-id={dropId} className="flex items-start gap-3 rounded-lg border bg-card p-4 text-sm">
+        <span aria-hidden="true" className="flex h-5 shrink-0 items-center"><CircleCheck className="size-4 text-success" /></span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-semibold">{title}</p>
+          {rest.map((text) => <p key={text} className={text === TEXT.importedNext ? "text-muted-foreground" : undefined}>{text}</p>)}
+        </div>
       </div>
     );
   }
