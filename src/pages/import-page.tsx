@@ -89,6 +89,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
 }) {
   /** Where the page's step shows: a check, the questions, an import. */
   const step = useRef<HTMLDivElement>(null);
+  const keepBelow = usePlaceBelow(step);
   const [drop, setDrop] = useState<Drop | undefined>(undefined);
   const [accountId, setAccountId] = useState<string | undefined>(undefined);
   const [evaluation, setEvaluation] = useState<Evaluation | undefined>(undefined);
@@ -194,9 +195,11 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
       const e = await Promise.race([evaluation, cancelled]).finally(() => signal.removeEventListener("abort", stop));
       if (!e) return;
       if (!live()) return;
+      if (height !== undefined) keepBelow();
       setEvaluation(e);
     } catch (e) {
       if (!live() || e instanceof Cancelled) return;
+      if (height !== undefined) keepBelow();
       setProblem(e instanceof AnalysisFailed ? { text: e.message, retry: "check" } : { text: errorText(e), retry: "read" });
     } finally {
       if (current(mine.id)) {
@@ -204,7 +207,7 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
         setBusy(undefined);
       }
     }
-  }, [deps, compute, onCheckStart]);
+  }, [deps, compute, onCheckStart, keepBelow]);
 
   /** The shown drop checked again at the user's word (Check again): never another drop. */
   const checkAgain = () => {
@@ -467,7 +470,6 @@ export function ImportPage({ deps, spawn, onCheckStart }: {
   const stage = busy ? "busy" : progress ? "import" : outcome ? "outcome" : checked ? "checked"
     : problem ? "problem" : asking ? "questions" : notice || clearText ? "notice" : "none";
   const { follow, followIfSeen } = useStepInView(step, stage, stage !== "busy" && stage !== "import");
-  usePlaceBelow(step, busy?.height);
   /** Beside every check screen's verdict, disabled unless the drop is importable. */
   const importButton = (
     <Button type="button" data-import disabled={!importable || busy !== undefined || writingNow} onClick={() => void onImport(shownId)}>

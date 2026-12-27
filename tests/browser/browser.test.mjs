@@ -3888,7 +3888,8 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
  */
 async function inShortWindow(run, { width = 1000, height = 420, anchored = false } = {}) {
   const viewport = tab.viewportSize();
-  const anchoring = (value) => h((value) => { document.documentElement.style.overflowAnchor = value; }, value);
+  // (On both: with it off on the root alone, Chromium holds the page by its end.)
+  const anchoring = (value) => h((value) => { for (const { style } of [document.documentElement, document.body]) style.overflowAnchor = value; }, value);
   await tab.setViewportSize({ width, height });
   if (!anchored) await anchoring("none");
   try {

@@ -46,14 +46,16 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
 }
 
 /**
- * Keeps what's below the step where it is in the window while a change made there has the files checked again. `height`
- * is what the step took before: its least height until that check ends, and the window then moves by however much taller or shorter what follows is.
+ * Keeps what's below the step where it is in the window, for a change made down there that ends with a step taller or
+ * shorter than the last. Call what it returns just before that step is set: the window follows it by however far that moved
+ * the step's end, which counts what the browser itself made of a page that got shorter.
  */
-export function usePlaceBelow(step: RefObject<HTMLElement | null>, height: number | undefined): void {
-  const held = useRef<number>(undefined);
+export function usePlaceBelow(step: RefObject<HTMLElement | null>): () => void {
+  const end = useRef<number>(undefined);
   useLayoutEffect(() => {
-    const before = held.current;
-    held.current = height;
-    if (height === undefined && before !== undefined && step.current) window.scrollBy(0, step.current.offsetHeight - before);
-  }, [step, height]);
+    if (end.current === undefined || !step.current) return;
+    window.scrollBy(0, step.current.getBoundingClientRect().bottom - end.current);
+    end.current = undefined;
+  });
+  return useCallback(() => { end.current = step.current?.getBoundingClientRect().bottom; }, [step]);
 }
