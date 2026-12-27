@@ -43,8 +43,8 @@ Settings with nothing imported and **Import** out of sight.
 - **The page takes you to the next step.** After **Confirm all** the check's result comes into view,
   and after **Import** its steps, then what it did. If you scroll, click or type meanwhile, the page
   leaves you where you are. (#46)
-- **Import is beside the result.** Files that can be imported get one box headed "Ready to import". The
-  checks, the activities by day and the listings are folded away under it. (#46)
+- **Import is beside the result.** When the files can be imported, the checks, the activities by day and
+  the listings are folded away under it. (#46)
 - **Start over is folded away** at the end of Settings, so it can't be taken for the next step. (#46)
 - **A new sidebar icon,** a briefcase, and a shorter name there: **PMS Importer**. (#46)
 
