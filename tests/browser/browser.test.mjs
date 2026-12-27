@@ -4287,7 +4287,7 @@ test("browser: an import lists its steps and how long it has run, its only count
   assert.equal(await imported.locator("p").first().textContent(), done);
   const said = await heard();
   assert.equal(new Set(said).size, said.length, "nothing is said twice");
-  assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The add-on saved this import`));
+  assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The account's import history is saved\\.`));
   // Settings is read after it, ten seconds on, and the page drawn again: the same.
   await h(() => { window.harness.advance(10_000); window.harness.releaseCalls("settings after"); });
   await frame.locator("[data-writing]").waitFor({ state: "detached" });
