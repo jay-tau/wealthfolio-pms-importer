@@ -41,8 +41,10 @@ export function pickedListingIndex(options: readonly ListingOption[], searchId: 
 }
 
 export function ListingCard({
-  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst, ranking, progress, bare,
+  isin, name, suggestions, searching, searchId, busy, problem, currentListing, pick, onSearch, onConfirm, onPick, reviewFirst, ranking, progress, bare, describedBy,
 }: {
+  /** What's said above the card, for whoever starts at its search box. */
+  describedBy?: string;
   /** Only its results: a line above them names the security (the matches' list). */
   bare?: boolean;
   isin: string;
@@ -144,6 +146,7 @@ export function ListingCard({
       <div role="search" className="flex gap-2">
         <Input
           aria-label={`Search for ${name}'s listing`}
+          aria-describedby={describedBy}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

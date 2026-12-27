@@ -348,8 +348,21 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   await disclosure.click();
   // Each call takes a few milliseconds, as a real one does, so every stage is drawn.
   await h(() => window.harness.setLatency(5));
+  await h(() => {
+    window.said = [];
+    const region = document.querySelector("[data-import-said]");
+    // Every change of it, even to the same words: they'd be heard again.
+    new MutationObserver(() => window.said.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
+  });
   const workersBefore = await h(() => window.harness.workers());
   const { o, scr } = await imports("s01-inception", "s01", { sent: 20 });
+  // Every step is said, once and in order, then the outcome.
+  const said = await h(() => window.said);
+  assert.deepEqual(said.slice(0, -1), [
+    "Check everything again against Wealthfolio.", "Save the import's plan.", "Send the activities to Wealthfolio.", "Read the stored activities back and check them.",
+    "Wait for Wealthfolio's holdings to match the statement. This can take up to 2 minutes.", "Save the import history.",
+  ]);
+  assert.match(said.at(-1), /^Imported 20 activities in \d+ s\. Wealthfolio's holdings match the statement\. /);
   await h(() => window.harness.clearHooks());
   // The import's two analyses (step 1 again, and the one before the checkpoint) ran in workers too:
   // the reading and the screen's check took two, the import two more, all ended.
@@ -364,7 +377,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
   assert.match(scr.summary, /20 activities to add/);
   assert.match(scr.summary, /NSE · EXIND — EXAMPLE INDUSTRIES LTD/);
   // What to do about a wrong listing comes before the list, however long that is.
-  assert.match(scr.summary, new RegExp(UNIMPORTED_LISTINGS + /Check these before you import\. .*pencil.*⋯.*Settings → Confirmed listings\.Importing locks them\. .*⋯ → Fix listing….*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/.source));
+  assert.match(scr.summary, new RegExp(UNIMPORTED_LISTINGS + /Check these before you import\. .*icon beside its ticker under Settings → Confirmed listings\.After you import, changing one takes more steps: .*delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten\.NSE · EXIND/.source));
   assert.equal(scr.period, "These files cover 16/11/2026 to 19/11/2026.");
   const accountId = await accountOf();
   assert.equal(await h((id) => window.harness.addonRows(id), accountId), 20);
@@ -594,43 +607,25 @@ const ISIN = { IND: "INE000X01014", POW: "INE000Y01012", ETF: "INF000Z01018" };
 const card = (isin) => frame.locator("[data-listing-card]").filter({ hasText: isin });
 const mappingRow = (isin) => frame.locator(`[data-mapping="${isin}"], [data-mapping-detail="${isin}"]`);
 const mappingTicker = (isin) => mappingRow(isin).getByRole("rowheader");
-const rowActions = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Actions for ${isin}`, exact: true });
-const rowMenu = (isin) => frame.getByRole("menu", { name: `Actions for ${isin}`, exact: true });
-const actionItem = (isin, action = "Change") => frame.getByRole("menuitem", { name: `${action} listing for ${isin}`, exact: true });
-/** The row's Change listing button; a row without one has a ⋯ menu. */
-const pencil = (isin) => frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: `Change listing for ${isin}`, exact: true });
+/** The row's one control, Change listing, whichever status its icon shows. */
+const rowControl = (isin) => frame.locator(`[data-mapping="${isin}"] [data-change-listing]`);
+/** That control where the listing can simply change. */
+const pencil = (isin) => frame.locator(`[data-mapping="${isin}"] [data-change-listing="change"]`);
+/** And where changing it takes steps: a lock, or archived accounts to review ("Fix"). */
+const lock = (isin) => frame.locator(`[data-mapping="${isin}"] [data-change-listing]:not([data-change-listing="change"])`);
+const controlFor = (isin, action = "Change") => action === "Change" ? pencil(isin) : lock(isin);
 const actionEnabled = (item) => item.evaluate((element) => element.getAttribute("aria-disabled") !== "true");
-async function openActions(isin) {
-  const trigger = rowActions(isin);
-  if (await trigger.getAttribute("aria-expanded") !== "true") {
-    await rowMenu(isin).waitFor({ state: "detached" });
-    await trigger.click();
-  }
-}
-async function clickAction(isin, action = "Change") {
-  if (action === "Change") return pencil(isin).click();
-  await openActions(isin);
-  await actionItem(isin, action).click();
-}
+const clickAction = (isin, action = "Change") => controlFor(isin, action).click();
 async function keyboardAction(isin, action = "Change") {
-  if (action === "Change") {
-    await pencil(isin).focus();
-    await pencil(isin).press("Enter");
-    return;
-  }
-  await rowActions(isin).focus();
-  await rowActions(isin).press("Enter");
-  const item = actionItem(isin, action);
-  await item.waitFor();
-  await item.focus();
-  await item.press("Enter");
+  await controlFor(isin, action).focus();
+  await controlFor(isin, action).press("Enter");
 }
-/** What has focus; a row's pencil or ⋯, whichever it has, is its "actions". */
+/** What has focus; a row's control is its "actions". */
 const focusTarget = (isin) => h((isin) => {
   const active = document.activeElement;
   if (!active) return "null";
   const action = active.closest("[data-mapping]")?.getAttribute("data-mapping");
-  if (action && active.matches("button[aria-label^='Actions for '], button[aria-label^='Change listing for ']")) return action === isin ? "actions" : `actions:${action}`;
+  if (action && active.matches("[data-change-listing]")) return action === isin ? "actions" : `actions:${action}`;
   const detail = active.closest("[data-mapping-detail]")?.getAttribute("data-mapping-detail");
   const target = (name) => detail === isin ? name : `${name}:${detail ?? "none"}`;
   if (active.matches('[role="search"] input') && active.closest("[data-listing-card]")) return target("search");
@@ -642,7 +637,6 @@ const focusTarget = (isin) => h((isin) => {
     return notice ? (notice === isin ? "notice" : `notice:${notice}`) : target("detail-notice");
   }
   if (active.matches('table[aria-label="Confirmed listings"]')) return "table";
-  if (active.closest('[role="menu"]')) return `menu:${active.getAttribute("aria-label") ?? active.textContent.trim()}`;
   return active.tagName;
 }, isin);
 async function clickRowAction(row, action = "Change") {
@@ -651,41 +645,28 @@ async function clickRowAction(row, action = "Change") {
   await clickAction(isin, action);
 }
 async function waitAction(isin, action = "Change") {
-  if (action === "Change") {
-    await frame.locator(`[data-mapping="${isin}"] [data-change-available]`).waitFor();
-    return pencil(isin);
-  }
-  await rowActions(isin).waitFor();
-  const opened = await rowActions(isin).getAttribute("aria-expanded") === "true";
-  await openActions(isin);
-  const item = actionItem(isin, action);
-  await item.waitFor();
-  await frame.waitForFunction(({ isin, action }) => {
-    const item = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.getAttribute("aria-label") === `${action} listing for ${isin}`);
-    return item && item.getAttribute("aria-disabled") !== "true";
-  }, { isin, action });
-  if (!opened) {
-    await rowActions(isin).click();
-    await rowMenu(isin).waitFor({ state: "detached" });
-  }
-  return item;
+  await frame.locator(`[data-mapping="${isin}"] [data-change-available]${action === "Change" ? '[data-change-available="change"]' : ':not([data-change-available="change"])'}`).waitFor();
+  return controlFor(isin, action);
 }
-async function disabledAction(isin, action = "Change") {
-  if (action === "Change" && await pencil(isin).count()) return !(await actionEnabled(pencil(isin)));
-  await openActions(isin);
-  return !(await actionEnabled(actionItem(isin, action)));
+/** Whether a row's one control is off, whatever its icon shows. */
+const controlOff = async (isin) => !(await actionEnabled(rowControl(isin)));
+/** The row's ticker cell holds one button, and no Actions menu is left beside it. */
+async function oneControl(isin, name) {
+  const buttons = frame.locator(`[data-mapping="${isin}"] th button`);
+  assert.deepEqual(await buttons.evaluateAll((all) => all.map((b) => b.getAttribute("aria-label"))), [name]);
+  assert.equal(await frame.locator(`[data-mapping="${isin}"]`).getByRole("button", { name: /^Actions for/ }).count(), 0);
 }
-async function assertChange(isin, enabled = true) {
-  if (enabled || await pencil(isin).count()) {
-    assert.equal(await actionEnabled(pencil(isin)), enabled);
-    assert.equal(await rowActions(isin).count(), 0, "one action a row");
-    return;
-  }
-  await openActions(isin);
-  const item = actionItem(isin);
-  await item.waitFor();
-  assert.equal(await actionEnabled(item), enabled);
-  await rowActions(isin).click();
+/** The listing can simply change. */
+async function assertChange(isin) {
+  await oneControl(isin, `Change listing for ${isin}`);
+  assert.deepEqual([await pencil(isin).count(), await controlOff(isin)], [1, false]);
+}
+/** It's locked, and its control still works: it opens the change with its steps. */
+async function assertLocked(isin) {
+  // The lock can show before the statuses are read, its control off until then.
+  await waitAction(isin, "Fix");
+  await oneControl(isin, `Change listing for ${isin}. Imported, so locked`);
+  assert.deepEqual([await lock(isin).count(), await controlOff(isin)], [1, false]);
 }
 async function onlyTicker(ticker, keepFocus = false) {
   const trigger = frame.getByRole("button", { name: "Filter Ticker", exact: true });
@@ -723,16 +704,14 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
     { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: action === "Fix" },
     { isin: isin.POW, symbol: "EXAAA", exchangeMic: "XNSE", name: "EXAMPLE POWER LTD" },
   ]), { isin: ISIN, action });
-  const menu = rowMenu(ISIN.IND);
   await waitAction(ISIN.IND, action);
   await clickAction(ISIN.POW);
   const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
   await other.waitFor();
-  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
   assert.equal(await focusTarget(ISIN.POW), "search");
   assert.equal(await focusTarget(ISIN.IND), `search:${ISIN.POW}`);
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  const trigger = action === "Change" ? pencil(ISIN.IND) : rowActions(ISIN.IND);
+  const trigger = controlFor(ISIN.IND, action);
   const focus = {};
 
   await h(() => window.harness.holdCalls("listAccounts", undefined, "focus guard"));
@@ -740,7 +719,6 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
   await frame.waitForFunction(() => window.harness.heldCalls("focus guard") === 1);
   await mappingRow(ISIN.IND).getByText("Checking whether this listing can change…", { exact: true }).waitFor();
   assert.equal(await trigger.isDisabled(), true);
-  if (action === "Fix") assert.equal(await trigger.getAttribute("data-disabled"), "");
   focus.checking = await focusTarget(ISIN.IND);
   assert.equal(await other.isVisible(), true);
   await h(() => {
@@ -748,43 +726,23 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
     window.harness.releaseCalls("focus guard");
   });
   await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
-  await menu.waitFor({ state: "detached" });
   assert.equal(await trigger.isEnabled(), true);
   focus.refusal = await focusTarget(ISIN.IND);
 
   await keyboardAction(ISIN.IND, action);
   await picker.waitFor();
-  await menu.waitFor({ state: "detached" });
   focus.open = await focusTarget(ISIN.IND);
-  if (action === "Fix") {
-    await trigger.press("Enter");
-    await menu.waitFor();
-    await menu.press("Escape");
-    await menu.waitFor({ state: "detached" });
-    focus.escapeOpen = await focusTarget(ISIN.IND);
-    await trigger.press("Enter");
-    await menu.waitFor();
-    await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
-    await menu.waitFor({ state: "detached" });
-    focus.outsideOpen = await focusTarget(ISIN.IND);
-  }
+  // Changing a locked listing starts with the steps it takes; any other, with the search.
+  assert.equal(await mappingRow(ISIN.IND).getByText("If activities for EXIND are imported, changing its listing takes three steps:").count(), action === "Fix" ? 1 : 0);
+  assert.equal(await mappingRow(ISIN.IND).getByRole("listitem").count(), action === "Fix" ? 3 : 0);
+  // The focus starts at the search box, below them: they describe it.
+  const about = await picker.getByRole("textbox").evaluate((input) => document.getElementById(input.getAttribute("aria-describedby"))?.textContent ?? "");
+  assert.match(about, action === "Fix" ? /takes three steps:Pick the right listing here.*only from the accounts the guide then lists/ : /^$/);
   await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
   await picker.waitFor({ state: "detached" });
   focus.close = await focusTarget(ISIN.IND);
 
   if (action === "Fix") {
-    await trigger.focus();
-    await trigger.press("Enter");
-    await actionItem(ISIN.IND, action).waitFor();
-    await actionItem(ISIN.IND, action).press("Escape");
-    await menu.waitFor({ state: "detached" });
-    focus.escape = await focusTarget(ISIN.IND);
-    await trigger.press("Enter");
-    await actionItem(ISIN.IND, action).waitFor();
-    await frame.getByRole("heading", { name: "Settings", exact: true }).click({ force: true });
-    await menu.waitFor({ state: "detached" });
-    focus.outside = await focusTarget(ISIN.IND);
-
     await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
     await keyboardAction(ISIN.IND, action);
     await picker.waitFor();
@@ -792,7 +750,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
     await picker.getByRole("button", { name: "Search", exact: true }).click();
     await picker.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
     await picker.getByRole("button", { name: "Continue", exact: true }).click();
-    const guide = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
+    const guide = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Change listing" });
     await guide.waitFor();
     focus.guide = await focusTarget(ISIN.IND);
     await guide.getByRole("button", { name: "Close", exact: true }).click();
@@ -801,7 +759,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: keyboard ${actio
   }
 
   assert.deepEqual(focus, { checking: "checking", refusal: "actions", open: "search", close: "actions",
-    ...(action === "Fix" ? { escapeOpen: "actions", outsideOpen: "actions", escape: "actions", outside: "actions", guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
+    ...(action === "Fix" ? { guide: "guide", guideClose: "actions" } : {}) }, JSON.stringify(focus));
 });
 
 for (const action of ["Change", "Fix"]) test(`browser listings: Close returns focus after a ${action} confirmation refusal ends the menu request`, { skip }, async () => {
@@ -876,8 +834,7 @@ test("browser listings: a slow Change check never steals focus from another open
     await clickAction(ISIN.POW);
     const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
     await other.waitFor();
-    await rowMenu(ISIN.POW).waitFor({ state: "detached" });
-    await waitAction(ISIN.IND);
+      await waitAction(ISIN.IND);
     await h(() => window.harness.holdCalls("listAccounts", undefined, "slow change"));
     await keyboardAction(ISIN.IND);
     await frame.waitForFunction(() => window.harness.heldCalls("slow change") === 1);
@@ -907,7 +864,6 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
   await clickAction(ISIN.POW);
   const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
   await other.waitFor();
-  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
   await waitAction(ISIN.IND, action);
   await h(() => window.harness.holdCalls("listAccounts", undefined, "left the row"));
   await keyboardAction(ISIN.IND, action);
@@ -924,7 +880,6 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
   }, refusal);
   if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
   else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
-  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
   assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
@@ -955,8 +910,7 @@ for (const [action, refusal] of [["Change", false], ["Change", true], ["Fix", fa
     }, refusal);
     if (refusal) await mappingRow(ISIN.IND).getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: true }).waitFor();
     else await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
-    await rowMenu(ISIN.IND).waitFor({ state: "detached" });
-    assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
+      assert.equal(await tab.evaluate(() => document.activeElement?.id), "host-input");
   } finally {
     await tab.evaluate(() => document.getElementById("host-input")?.remove());
   }
@@ -972,13 +926,12 @@ for (const [refusal, then] of [[false, "icon"], [true, "icon"], [false, "body"],
   await keyboardAction(ISIN.IND);
   await frame.waitForFunction(() => window.harness.heldCalls("status icon") === 1);
   await mappingRow(ISIN.IND).getByRole("status").waitFor();
-  await frame.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: "detached" });
   // Moving to another control, even in the same row, is the user moving on; its tooltip stays open.
   assert.equal(await focusTarget(ISIN.IND), "checking");
-  // A real Shift+Tab from the focused checking status; the disabled ⋯ is skipped.
+  // A real Shift+Tab from the focused checking status; the row's icon comes before it.
   await tab.keyboard.press("Shift+Tab");
   const icon = pencil(ISIN.IND);
-  await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] button[aria-label="Change listing for ${isin}"]`), ISIN.IND);
+  await frame.waitForFunction((isin) => document.activeElement?.matches(`[data-mapping="${isin}"] [data-change-listing]`), ISIN.IND);
   if (then === "body") {
     // Then a click on plain text drops focus to the body; the ended request must stay ended.
     await frame.getByRole("heading", { name: "Settings", exact: true }).click();
@@ -1039,10 +992,11 @@ for (const [refusal, by] of [[false, "click"], [false, "Enter"], [true, "Enter"]
   }
   assert.equal(await focusTarget(ISIN.IND), "actions");
   assert.equal(await actionEnabled(pencil(ISIN.IND)), true);
-  // A locked row's icon only explains itself.
+  // A locked row's icon opens the same card, which starts with the steps it takes.
   assert.equal(await pencil(ISIN.POW).count(), 0);
   await mappingRow(ISIN.POW).getByRole("button", { name: "Imported, so locked" }).click();
-  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.POW}"]`).count(), 0);
+  await mappingRow(ISIN.POW).getByText(/^If activities for .* are imported, changing its listing takes three steps:$/).waitFor();
+  await mappingRow(ISIN.POW).locator("[data-listing-card]").getByRole("button", { name: "Continue", exact: true }).waitFor();
 });
 
 /** Runs `run` with the add-on's styles on, at the given window width, with a finger for a pointer if `touch`. */
@@ -1075,7 +1029,7 @@ async function withStyles(width, run, touch = false) {
   if (failures.length) throw failures[0];
 }
 
-for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`browser listings: long names and price symbols wrap, so every column and ⋯ stay in view (${width} px${touch ? ", touch" : ""})`, { skip }, async () => {
+for (const [width, touch] of [[1700, false], [700, false], [700, true]]) test(`browser listings: long names and price symbols wrap, so every column stays in view (${width} px${touch ? ", touch" : ""})`, { skip }, async () => {
   await reset();
   const long = "Example India Mutual Fund - Example India ETF Nifty 1D Rate Liquid Fund - Daily Payout Option";
   const [unbroken, code] = ["x".repeat(120), "EXAMPLEFUND".repeat(5)];
@@ -1175,7 +1129,6 @@ test("browser listings: a slow Fix check ends its focus request before a later p
   await clickAction(ISIN.POW);
   const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
   await other.waitFor();
-  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
   await waitAction(ISIN.IND, "Fix");
   await h(() => window.harness.holdCalls("listAccounts", undefined, "abandoned fix check"));
   await keyboardAction(ISIN.IND, "Fix");
@@ -1187,7 +1140,6 @@ test("browser listings: a slow Fix check ends its focus request before a later p
   await h(() => window.harness.releaseCalls("abandoned fix check"));
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await picker.waitFor();
-  await rowMenu(ISIN.IND).waitFor({ state: "detached" });
   assert.equal(await focusTarget(ISIN.POW), "search");
 
   await picker.getByRole("textbox").fill("EXFIXNEW");
@@ -1202,7 +1154,7 @@ test("browser listings: a slow Fix check ends its focus request before a later p
   await other.getByRole("textbox").evaluate((element) => element.blur());
   assert.equal(await focusTarget(ISIN.POW), "BODY");
   await h(() => window.harness.releaseCalls("abandoned fix preview"));
-  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Change listing" }).waitFor();
   assert.equal(await focusTarget(ISIN.IND), "BODY");
 });
 
@@ -1219,7 +1171,6 @@ test("browser listings: a slow Fix preview never steals focus from another open 
   await clickAction(ISIN.POW);
   const other = mappingRow(ISIN.POW).locator("[data-listing-card]");
   await other.waitFor();
-  await rowMenu(ISIN.POW).waitFor({ state: "detached" });
   await waitAction(ISIN.IND, "Fix");
   await clickAction(ISIN.IND, "Fix");
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
@@ -1231,11 +1182,11 @@ test("browser listings: a slow Fix preview never steals focus from another open 
   await frame.waitForFunction(() => window.harness.heldCalls("slow preview") === 1);
   await other.getByRole("textbox").focus();
   await h(() => window.harness.releaseCalls("slow preview"));
-  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" }).waitFor();
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Change listing" }).waitFor();
   assert.equal(await focusTarget(ISIN.POW), "search");
 });
 
-test("browser listings: Close skips a pencil that's off, or one the status read may replace", { skip }, async () => {
+test("browser listings: Close skips a control that's off", { skip }, async () => {
   await reset();
   const extra = "INE000W01016";
   const plain = "INE000V01018";
@@ -1266,7 +1217,7 @@ test("browser listings: Close skips a pencil that's off, or one the status read 
   await frame.waitForFunction(() => window.harness.heldCalls("statuses") > 0);
   assert.equal(await pencil(extra).count(), 1);
   assert.equal(await mappingRow(ISIN.IND).getByRole("button", { name: "Imported, so locked" }).count(), 1);
-  assert.deepEqual(await rowActions(ISIN.IND).evaluate((element) => [element.disabled, element.style.opacity]), [true, "1"], "a ⋯ the read may replace can't take the focus either");
+  assert.equal(await actionEnabled(lock(ISIN.IND)), false);
   assert.equal(await close(extra), "table");
   await h(() => window.harness.releaseCalls("statuses"));
   await waitAction(extra);
@@ -1278,46 +1229,6 @@ test("browser listings: Close skips a pencil that's off, or one the status read 
   await settingsBlock().waitFor();
   assert.equal(await close(plain), "table");
   assert.equal(await actionEnabled(pencil(plain)), false);
-});
-
-test("browser listings: ordinary menu dismissal respects focus moved during its close animation", { skip }, async () => {
-  await reset();
-  await h((isin) => window.harness.seedSettingsListings([
-    { isin: isin.IND, symbol: "EXIND", exchangeMic: "XNSE", name: "EXAMPLE INDUSTRIES LTD", locked: true },
-  ]), ISIN);
-  await waitAction(ISIN.IND, "Fix");
-  const menu = frame.locator('[data-slot="dropdown-menu-content"]');
-  const filter = frame.getByRole("button", { name: "Filter Ticker", exact: true });
-  await rowActions(ISIN.IND).press("Enter");
-  await menu.waitFor();
-  await menu.evaluate((element) => {
-    const style = document.createElement("style");
-    style.id = "focus-close-animation";
-    style.textContent = '@keyframes menu-close { from { opacity: 1 } to { opacity: 0 } } [data-slot="dropdown-menu-content"][data-closed] { animation: menu-close 300ms paused; }';
-    document.head.append(style);
-  });
-  try {
-    await menu.press("Escape");
-    await frame.locator('[data-slot="dropdown-menu-content"][data-closed]').waitFor();
-    assert.equal(await menu.evaluate((element) => element.getAnimations().some((animation) => animation.animationName === "menu-close" && animation.playState === "paused")), true);
-    await filter.focus();
-    assert.equal(await menu.isVisible(), true);
-    await menu.evaluate((element) => {
-      const animation = element.getAnimations().find((animation) => animation.animationName === "menu-close");
-      if (!animation) throw new Error("missing menu close animation");
-      animation.finish();
-    });
-    await menu.waitFor({ state: "detached" });
-    assert.equal(await filter.evaluate((element) => element === document.activeElement), true);
-    await h(() => document.getElementById("focus-close-animation")?.remove());
-    await rowActions(ISIN.IND).press("Enter");
-    await menu.waitFor();
-    await menu.press("Escape");
-    await menu.waitFor({ state: "detached" });
-    assert.equal(await focusTarget(ISIN.IND), "actions");
-  } finally {
-    await h(() => document.getElementById("focus-close-animation")?.remove());
-  }
 });
 
 test("browser listings: tooltip descriptions exist only while open and the price notice is read once", { skip }, async () => {
@@ -1342,9 +1253,9 @@ test("browser listings: tooltip descriptions exist only while open and the price
 
   await status.hover();
   const tooltip = frame.getByRole("tooltip");
-  await tooltip.getByText("Locked: has imported activities", { exact: true }).waitFor();
+  await tooltip.getByText("It has imported activities, so changing it takes steps", { exact: true }).waitFor();
   assert.equal(await status.getAttribute("aria-describedby"), statusId);
-  assert.equal(await frame.locator(`[id="${statusId}"]`).textContent(), "Locked: has imported activities");
+  assert.equal(await frame.locator(`[id="${statusId}"]`).textContent(), "Change listingIt has imported activities, so changing it takes steps");
   await frame.getByRole("columnheader", { name: "Ticker" }).hover();
   await frame.locator(`[id="${statusId}"]`).waitFor({ state: "detached" });
   assert.equal(await status.getAttribute("aria-describedby"), null);
@@ -1393,7 +1304,6 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
     assert.equal(await header(column).getAttribute("aria-sort"), "descending");
     assert.deepEqual(await order(), descending, column);
   }
-  assert.equal(await header("Actions").count(), 1);
   await header("Ticker").getByRole("button", { name: "Filter Ticker" }).click();
   await frame.getByRole("button", { name: "Sort by status ascending" }).click();
   assert.equal(await header("Ticker").count(), 0);
@@ -1409,13 +1319,13 @@ test("browser listings: every Settings column sorts, off restores ticker order, 
   assert.equal(await header("Status").count(), 0);
   assert.equal(await header("Ticker").getAttribute("aria-sort"), null);
   assert.deepEqual(await order(), ["EXETF", "EXIND", "EXPOW"]);
-  // The region itself scrolls (it takes the focus, so the arrow keys work), as far as ⋯.
+  // The region itself scrolls (it takes the focus, so the arrow keys work), as far as its last column.
   await withStyles(260, async () => {
     const seen = () => frame.getByRole("region", { name: "Confirmed listings", exact: true }).evaluate((region) => {
       const edge = region.getBoundingClientRect().right + 1;
-      const before = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
+      const before = region.querySelector("tr[data-mapping] > :last-child").getBoundingClientRect().right <= edge;
       region.scrollLeft = region.scrollWidth;
-      const after = region.querySelector("button[aria-label^='Actions for ']").getBoundingClientRect().right <= edge;
+      const after = region.querySelector("tr[data-mapping] > :last-child").getBoundingClientRect().right <= edge;
       return { before, after, scrolled: region.scrollLeft > 0, overflow: getComputedStyle(region).overflowX };
     });
     assert.deepEqual(await seen(), { before: false, after: true, scrolled: true, overflow: "auto" });
@@ -1438,31 +1348,23 @@ test("browser listings: filters have search, counts, select all and clear; statu
   await table.getByRole("rowheader", { name: "ITC" }).waitFor();
   await frame.locator(`[data-mapping="${ISIN.ETF}"][data-listing-status="archived"]`).waitFor();
   assert.equal(await table.locator("tbody").count(), 1);
-  assert.equal(await table.getByRole("columnheader", { name: "Actions" }).count(), 1);
+  assert.equal(await table.getByRole("columnheader").count(), 4, "each row's one control is its icon");
   assert.equal(await settings.getByText("Imported, so locked", { exact: true }).count(), 1);
   assert.equal(await settings.getByText("Can change", { exact: true }).count(), 1);
   assert.equal(await settings.getByText("Check archived accounts", { exact: true }).count(), 1);
   assert.equal(await table.getByRole("button", { name: "Filter Name" }).count(), 1);
   assert.equal(await table.getByRole("button", { name: "Filter ISIN" }).count(), 1);
   await mappingRow(ISIN.POW).getByRole("button", { name: "Imported, so locked" }).hover();
-  await frame.getByRole("tooltip").getByText("Locked: has imported activities", { exact: true }).waitFor();
+  await frame.getByRole("tooltip").getByText("It has imported activities, so changing it takes steps", { exact: true }).waitFor();
   await table.getByRole("columnheader", { name: "Ticker" }).hover();
   await mappingRow(ISIN.ETF).getByRole("button", { name: "Check archived accounts" }).hover();
   await frame.getByRole("tooltip").getByText(/There are archived accounts that may hold PMS trades/).waitFor();
   await table.getByRole("columnheader", { name: "Ticker" }).hover();
 
-  await openActions(ISIN.POW);
-  const locked = actionItem(ISIN.POW);
-  assert.equal(await locked.getAttribute("aria-disabled"), "true");
-  assert.equal(await locked.getByText("Locked: it has imported activities").isVisible(), true);
-  assert.equal(await locked.getAttribute("aria-describedby"), `change-reason-${ISIN.POW}`);
-  assert.equal(await actionEnabled(actionItem(ISIN.POW, "Fix")), true);
-  await rowActions(ISIN.POW).click();
-  await openActions(ISIN.ETF);
-  assert.equal(await actionEnabled(actionItem(ISIN.ETF)), false);
-  assert.equal(await actionEnabled(actionItem(ISIN.ETF, "Fix")), true);
-  await rowActions(ISIN.ETF).click();
-  // A row that can change has its pencil and no ⋯.
+  // Every row has one control; a locked or archived one opens the same card, with the steps it takes.
+  assert.equal(await lock(ISIN.POW).getAttribute("aria-label"), `Change listing for ${ISIN.POW}. Imported, so locked`);
+  await oneControl(ISIN.ETF, `Change listing for ${ISIN.ETF}. Check archived accounts`);
+  for (const isin of [ISIN.POW, ISIN.ETF]) assert.equal(await actionEnabled(lock(isin)), true);
   await assertChange(ISIN.IND);
 
   const exchange = table.getByRole("button", { name: "Filter Exchange" });
@@ -1682,6 +1584,41 @@ for (const action of ["Change", "Fix"]) test(`browser listings: an initial ${act
   assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
 });
 
+test("browser listings: opening a refused change again clears why it was refused, at once and for good", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  await waitAction(ISIN.IND, "Fix");
+  await h(() => window.harness.failNext("listAccounts"));
+  await clickAction(ISIN.IND, "Fix");
+  const settings = frame.getByRole("region", { name: "Settings" });
+  const refusal = settings.getByText("A call to Wealthfolio failed (accounts.getAll).", { exact: false });
+  await refusal.waitFor();
+  await h(() => window.harness.holdCalls("listAccounts", undefined, "again"));
+  await clickAction(ISIN.IND, "Fix");
+  await frame.waitForFunction(() => window.harness.heldCalls("again") > 0);
+  assert.equal(await refusal.count(), 0);
+  await h(() => window.harness.releaseCalls("again"));
+  await mappingRow(ISIN.IND).locator("[data-listing-card]").waitFor();
+  await onlyTicker("EXPOW");
+  assert.equal(await refusal.count(), 0);
+});
+
+test("browser listings: Continue moves the focus into the guide, though it had left the card since", { skip }, async () => {
+  await reset();
+  await imports("s01-inception", "s01");
+  await h(() => window.harness.addAsset({ symbol: "EXFIXNEW" }));
+  await waitAction(ISIN.IND, "Fix");
+  await clickAction(ISIN.IND, "Fix");
+  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
+  await card.getByRole("textbox").fill("EXFIXNEW");
+  await card.getByRole("button", { name: "Search", exact: true }).click();
+  await card.getByRole("radio", { name: /\bEXFIXNEW\b/ }).check();
+  await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "About Refresh" }).focus();
+  await card.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+  await mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Change listing" }).waitFor();
+  assert.equal(await focusTarget(ISIN.IND), "guide");
+});
+
 test("browser listings: closing a filtered card skips another row's notice above the table", { skip }, async () => {
   await reset();
   await h((isin) => window.harness.seedSettingsListings([
@@ -1732,13 +1669,13 @@ for (const action of ["Change", "Fix"]) test(`browser listings: closing a filter
     await clearRepairActivities(dialog, accountId);
     await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
     await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
-    await mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true }).waitFor();
+    await mappingRow(ISIN.IND).getByText("Listing switched.", { exact: true }).waitFor();
   }
   await waitAction(ISIN.IND);
   await clickAction(ISIN.IND);
   const picker = mappingRow(ISIN.IND).locator("[data-listing-card]");
   await picker.waitFor();
-  const oldNotice = mappingRow(ISIN.IND).getByText("Listing fixed.", { exact: true });
+  const oldNotice = mappingRow(ISIN.IND).getByText("Listing switched.", { exact: true });
   if (action === "Fix") assert.equal(await oldNotice.isVisible(), true);
   await onlyTicker("EXPOW");
   assert.equal(await picker.isVisible(), true);
@@ -1751,7 +1688,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: closing a filter
   assert.equal(await focusTarget(ISIN.IND), "table");
   const settings = frame.getByRole("region", { name: "Settings" });
   if (action === "Fix") {
-    await settings.locator(`[data-mapping-notice="${ISIN.IND}"]`).getByText(/Listing fixed\./).waitFor();
+    await settings.locator(`[data-mapping-notice="${ISIN.IND}"]`).getByText(/Listing switched\./).waitFor();
     assert.equal(await focusTarget(ISIN.IND), "table");
   }
   await settings.getByRole("button", { name: "Remove Ticker filter" }).evaluate((element) => element.click());
@@ -1766,7 +1703,7 @@ for (const action of ["Change", "Fix"]) test(`browser listings: closing a filter
   assert.notEqual(await focusTarget(ISIN.IND), "actions");
 });
 
-test("browser listings: Fix's initial check finds imports gone and reopening the card clears its refusal", { skip }, async () => {
+test("browser listings: a locked row whose imports are gone by its check simply opens the change, without the steps", { skip }, async () => {
   await reset();
   const { accountId } = await imports("s01-inception", "s01");
   await waitAction(ISIN.IND, "Fix");
@@ -1774,34 +1711,21 @@ test("browser listings: Fix's initial check finds imports gone and reopening the
   await clickAction(ISIN.IND, "Fix");
   await frame.waitForFunction(() => window.harness.heldCalls("initial fix guard") === 1);
   await onlyTicker("EXPOW");
-  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true);
+  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).isVisible(), true, "a row being changed stays, whatever the filter");
   await h((id) => window.harness.deleteImportedRows(id), accountId);
   await h(() => window.harness.releaseCalls("initial fix guard"));
-
-  const settings = frame.getByRole("region", { name: "Settings" });
-  const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
-  const reason = "This listing can now be changed. Use Refresh.";
-  await outside.getByRole("status").getByText(reason, { exact: false }).waitFor();
-  assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
-  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(reason, { exact: true }).count(), 0);
-  assert.equal(await settings.getByText(reason, { exact: false }).count(), 1);
-
-  await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
-  await mappingRow(ISIN.IND).getByText(reason, { exact: true }).waitFor();
-  assert.equal(await outside.count(), 0);
-  await h(() => window.harness.addArchivedAccount("Example Archive"));
-  await h(() => window.harness.holdCalls("listAccounts", undefined, "reopened fix guard"));
-  await clickAction(ISIN.IND, "Fix");
-  await frame.waitForFunction(() => window.harness.heldCalls("reopened fix guard") === 1);
-  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
-  await h(() => window.harness.releaseCalls("reopened fix guard"));
-  const card = mappingRow(ISIN.IND).locator("[data-listing-card]");
-  await card.waitFor();
-  await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
+  const row = mappingRow(ISIN.IND);
+  const card = row.locator("[data-listing-card]");
+  await card.getByRole("button", { name: "Confirm this listing" }).waitFor();
+  assert.equal(await row.getByText(/takes three steps/).count(), 0);
+  await row.getByRole("button", { name: "Close", exact: true }).click();
   await card.waitFor({ state: "detached" });
-  assert.equal(await settings.getByText(reason, { exact: false }).count(), 0);
-  await onlyTicker("EXPOW");
-  assert.equal(await outside.count(), 0);
+  // An archived account may hold trades: the next check says so, and what it picks is reviewed.
+  await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Remove Ticker filter" }).click();
+  await h(() => window.harness.addArchivedAccount("Example Archive"));
+  await clickAction(ISIN.IND, "Fix");
+  await row.getByText(/^An archived account may hold trades for this listing\./).waitFor();
+  await card.getByRole("button", { name: "Continue", exact: true }).waitFor();
 });
 
 for (const replacement of ["symbol", "exchange"]) test(`browser listings: a refusal survives a missing listing and clears when a different listing returns for its ISIN (${replacement})`, { skip }, async () => {
@@ -1929,16 +1853,13 @@ test("browser listings: visual panel in Chromium", { skip: skip || !process.env.
     await frame.getByRole("dialog", { name: "Filter Ticker" }).waitFor();
     await tab.screenshot({ path: `${dir}/settings-filter-normal-light.png`, animations: "disabled" });
     await table.getByRole("button", { name: "Filter Ticker" }).click();
-    await rowActions(ISIN.POW).click();
-    await actionItem(ISIN.POW).waitFor();
-    await tab.screenshot({ path: `${dir}/settings-menu-normal-light.png`, animations: "disabled" });
-    await rowActions(ISIN.POW).click();
+    await lock(ISIN.IND).click();
+    await mappingRow(ISIN.IND).locator("[data-listing-card] fieldset").waitFor();
+    // Imported, with an archived account about: both are said.
+    assert.equal(await mappingRow(ISIN.IND).getByText(/^If activities for HDFCBANK are imported|^An archived account may hold trades/).count(), 2);
+    await section.screenshot({ path: `${dir}/settings-change-normal-light.png`, animations: "disabled" });
+    await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
     await tab.setViewportSize({ width: 320, height: 760 });
-    await region.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
-    await rowActions(ISIN.POW).click();
-    await actionItem(ISIN.POW).waitFor();
-    await tab.screenshot({ path: `${dir}/settings-menu-narrow-light.png`, animations: "disabled" });
-    await rowActions(ISIN.POW).click();
     await h(() => document.documentElement.classList.add("dark"));
     await region.evaluate((element) => { element.scrollLeft = 0; });
     await table.getByRole("columnheader", { name: "Ticker" }).evaluate((element) => element.scrollIntoView({ block: "start" }));
@@ -2144,9 +2065,7 @@ test("browser listings: after import a row is locked and shows its Wealthfolio n
   await imports("s01-inception", "s01");
   const row = mappingRow(ISIN.IND);
   await row.getByRole("button", { name: "Imported, so locked" }).waitFor();
-  assert.equal(await disabledAction(ISIN.IND), true);
-  assert.equal(await actionItem(ISIN.IND).getByText("Locked: it has imported activities").isVisible(), true);
-  await rowActions(ISIN.IND).click();
+  await assertLocked(ISIN.IND);
   assert.equal(await row.getByText(/^Price symbol /).count(), 0);
   const before = await h((isin) => {
     window.harness.editAssetForSettings(window.harness.mapping(isin).assetId, "EXAMPLE RENAMED INDUSTRIES", {
@@ -2176,7 +2095,7 @@ async function repairPicker() {
 async function repairDialog() {
   const card = await repairPicker();
   await card.getByRole("button", { name: "Continue" }).click();
-  const dialog = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Fix listing" });
+  const dialog = mappingRow(ISIN.IND).getByRole("alertdialog", { name: "Change listing" });
   await dialog.waitFor();
   return dialog;
 }
@@ -2221,19 +2140,19 @@ test("browser listings: Fix listing guides manual deletion, takes the write turn
   const row = mappingRow(ISIN.IND);
   const settings = frame.getByRole("region", { name: "Settings" });
   const outside = settings.locator(`[data-mapping-notice="${ISIN.IND}"]`);
-  await outside.getByText(/Listing fixed\./).waitFor();
+  await outside.getByText(/Listing switched\./).waitFor();
   assert.equal(await outside.getByText("Re-import from inception for PMS.", { exact: true }).isVisible(), true);
   assert.equal(await outside.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).isVisible(), true);
   assert.equal(await frame.locator(`[data-mapping="${ISIN.IND}"]`).getAttribute("hidden"), "");
-  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing fixed\./).count(), 0);
-  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
+  assert.equal(await frame.locator(`[data-mapping-detail="${ISIN.IND}"]`).getByText(/Listing switched\./).count(), 0);
+  assert.equal(await settings.getByText(/Listing switched\./).count(), 1);
   await settings.getByRole("button", { name: "Remove Ticker filter" }).click();
-  await row.getByText("Listing fixed.", { exact: true }).waitFor();
+  await row.getByText("Listing switched.", { exact: true }).waitFor();
   await row.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   await row.getByRole("alert").filter({ hasText: "Ownership records for the old listing or asset may still be saved." }).waitFor();
   await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await outside.count(), 0);
-  assert.equal(await settings.getByText(/Listing fixed\./).count(), 1);
+  assert.equal(await settings.getByText(/Listing switched\./).count(), 1);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await waitAction(ISIN.POW);
   await imports("s01-inception", "s01", { firstRun: false });
@@ -2256,7 +2175,7 @@ test("browser listings: Fix reports a written switch when its final checks fail"
   const notice = row.getByRole("alert").filter({ hasText: /^The replacement listing was found\. Its final checks are still unverified\.$/ });
   await notice.waitFor({ timeout: 5000 });
   await row.getByRole("alert").filter({ hasText: "Re-import from inception for PMS." }).waitFor();
-  assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
+  assert.equal(await frame.getByText(/Listing switched\./).count(), 0);
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
   await button("Refresh").click();
   await waitAction(ISIN.IND);
@@ -2287,7 +2206,7 @@ for (const failure of ["verification", "lost reply", "rejected write"]) {
       ? /^The replacement listing was found\. Its final checks are still unverified\.$/
       : "The selected replacement wasn’t found" });
     await resolved.waitFor({ timeout: 5000 });
-    assert.equal(await frame.getByText(/Listing fixed\./).count(), 0);
+    assert.equal(await frame.getByText(/Listing switched\./).count(), 0);
     await dropFiles(S01());
     await frame.getByRole("list", { name: "Selected files" }).waitFor();
     await notice.waitFor();
@@ -2408,7 +2327,7 @@ test("browser listings: Fix shows no recovery notice for another tab’s switch 
   await mappingRow(ISIN.IND).getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   await dialog.waitFor({ state: "detached" });
   assert.notEqual(await h((id) => window.harness.record(id), accountId), null);
-  assert.equal(await frame.getByText(/Re-import from inception for PMS|The listing switch (was written|may not have been saved)|Listing fixed\./).count(), 0);
+  assert.equal(await frame.getByText(/Re-import from inception for PMS|The listing switch (was written|may not have been saved)|Listing switched\./).count(), 0);
 });
 
 test("browser listings: Fix tells the replacement picker to retry with Continue", { skip }, async () => {
@@ -2436,8 +2355,7 @@ test("browser listings: Fix lists archives first and limits Forget and re-import
   }, { id: accountId, isin: ISIN.IND });
   const row = mappingRow(ISIN.IND);
   await row.getByRole("button", { name: "Imported, so locked" }).waitFor();
-  assert.equal(await disabledAction(ISIN.IND), true);
-  await rowActions(ISIN.IND).click();
+  await assertLocked(ISIN.IND);
   const dialog = await repairDialog();
   const archives = dialog.getByRole("group", { name: "Archived accounts" });
   await archives.getByText("Example Moved Trade", { exact: true }).waitFor();
@@ -2460,7 +2378,7 @@ test("browser listings: Fix lists archives first and limits Forget and re-import
   assert.match(await historyNote.textContent(), /accounts marked as having saved PMS history/);
   assert.match(await dialog.getByText(/Example Moved Trade · 0 imported activities remaining/).textContent(), /^Example Moved Trade · 0 imported activities remaining$/);
   await dialog.getByRole("button", { name: "Forget and switch listing" }).click();
-  await frame.getByText("Listing fixed.", { exact: true }).waitFor();
+  await frame.getByText("Listing switched.", { exact: true }).waitFor();
   await frame.getByText("Re-import from inception for PMS.", { exact: true }).waitFor();
   await row.getByRole("rowheader", { name: "EXFIXNEW" }).waitFor();
   assert.equal(await h((id) => window.harness.record(id), accountId), null);
@@ -2593,11 +2511,9 @@ test("browser listings: refresh clears a trade-only lock after another tab forge
   const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   const row = mappingRow(ISIN.POW);
   const locked = row.getByRole("button", { name: "Imported, so locked" });
-  const change = rowActions(ISIN.POW);
   await locked.waitFor();
   assert.equal((await h((isin) => window.harness.mapping(isin), ISIN.POW)).assetId, null);
-  assert.equal(await disabledAction(ISIN.POW), true);
-  await change.click();
+  await assertLocked(ISIN.POW);
   assert.equal(await settings.getByRole("status").count(), 0);
   assert.equal(await settings.getByRole("alert").count(), 0);
 
@@ -2612,7 +2528,6 @@ test("browser listings: refresh clears a trade-only lock after another tab forge
   await retry.click();
   await waitAction(ISIN.POW);
   assert.equal(await locked.count(), 0);
-  assert.equal(await change.count(), 0, "the pencil takes the ⋯'s place");
   assert.deepEqual(await h(() => ({ snapshot: window.harness.snapshot(), checks: window.harness.checkOwners() })), before);
 });
 
@@ -2630,14 +2545,14 @@ test("browser listings: listing-spelling's way out: release the unsent import, c
   const failed = await pressImport("listing-spelling");
   assert.equal(failed.kind, "failed");
   assert.equal(await frame.locator("[data-outcome]").getAttribute("data-error"), "listing-spelling");
-  assert.match(failed.text, /use this security’s pencil, or its ⋯ if it has none, under Settings → Confirmed listings/);
+  assert.match(failed.text, /use the icon beside this security’s ticker under Settings → Confirmed listings/);
   // The way out is on the page: the unsent import's release, and the listing's change.
   const accountId = await accountOf();
   const account = accountRow();
   await account.getByRole("button", { name: "Release the unfinished import" }).waitFor();
   await settingsBlock().waitFor();
   assert.equal(await settingsBlock().count(), 1);
-  assert.equal(await disabledAction(ISIN.IND), true);
+  assert.equal(await controlOff(ISIN.IND), true);
   await account.getByRole("button", { name: "Release the unfinished import" }).click();
   // Before the first checkpoint the release deletes the record: the account leaves the list, and
   // the outcome is said below it.
@@ -2691,7 +2606,7 @@ test("browser listings: spelling release events retire when another import start
       await frame.locator("[data-writing]").waitFor({ state: "detached" });
       await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
       assert.equal(await card.isVisible(), true);
-      assert.equal(await disabledAction(ISIN.IND), true);
+      assert.equal(await controlOff(ISIN.IND), true);
       assert.equal(await h(() => window.harness.spellingReleasePending()), false);
       await mappingRow(ISIN.IND).getByRole("button", { name: "Close", exact: true }).click();
     }
@@ -2747,17 +2662,13 @@ test("browser listings: a spelling release is due when idle Settings still canno
   await frame.waitForFunction(() => { const s = document.querySelector('section[aria-label="Settings"]'); return s?.getAttribute("aria-busy") === "false" && !s.hasAttribute("data-settings-scanning"); });
   await settleChecked();
   assert.equal(await mappingRow(ISIN.IND).locator("[data-listing-card]").count(), 0);
-  assert.equal(await rowActions(ISIN.IND).getAttribute("data-change-available"), null);
-  await openActions(ISIN.IND);
-  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
-  assert.equal(await actionItem(ISIN.IND).getByText(/There are archived accounts that may hold PMS trades/).isVisible(), true);
+  assert.equal(await lock(ISIN.IND).getAttribute("data-change-available"), "archived");
   assert.equal(await h(() => window.harness.spellingReleasePending()), true);
   assert.equal(await h(() => window.harness.spellingReleaseDue()), true);
-  await rowActions(ISIN.IND).click();
 
   await h((id) => window.harness.setAccountArchived(id, false), archived);
   await settings.getByRole("button", { name: "Refresh", exact: true }).click();
-  await row.locator("[data-change-available]").waitFor();
+  await row.locator('[data-change-available="change"]').waitFor();
   assert.equal(await h(() => window.harness.spellingReleasePending()), false);
   assert.equal(await h(() => window.harness.spellingReleaseDue()), false);
 });
@@ -2811,7 +2722,7 @@ test("browser listings: the spelling observer filters unrelated attributes and s
     window.spellingObserverQueries = { settings: 0, change: 0 };
     document.querySelector = (selector) => {
       if (selector === 'section[aria-label="Settings"]') window.spellingObserverQueries.settings++;
-      if (selector.includes("[data-change-listing]") || selector.includes("[data-change-available]") || selector.includes("[data-mapping-detail=") && selector.includes("[data-listing-card]")) window.spellingObserverQueries.change++;
+      if (selector.includes("[data-change-listing]") || selector.includes("[data-change-available") || selector.includes("[data-mapping-detail=") && selector.includes("[data-listing-card]")) window.spellingObserverQueries.change++;
       return query.call(document, selector);
     };
   });
@@ -3363,7 +3274,6 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
   const settings = frame.getByRole("region", { name: "Settings" });
   const retry = settings.getByRole("button", { name: "Refresh", exact: true });
   const row = mappingRow(extraIsin);
-  const change = rowActions(extraIsin);
   const proofNotice = settings.getByText(/Couldn't check which listings can change/);
   for (const problem of ["reject", "expire"]) {
     await h((problem) => {
@@ -3380,7 +3290,7 @@ test("browser turns: unavailable listing proof offers retry and Change runs the 
     await pencil(extraIsin).hover();
     await frame.getByRole("tooltip").getByText("Not checked yet", { exact: true }).waitFor();
     await assertChange(extraIsin);
-    await assertChange(ISIN.IND, false);
+    await assertLocked(ISIN.IND);
     if (problem === "expire") {
       const extra = await h(async () => {
         const before = window.harness.calls().length;
@@ -3427,24 +3337,13 @@ test("browser turns: the archive notice offers Fix only after the open Change ca
   await button("Refresh").click();
   await row.getByRole("button", { name: "Check archived accounts" }).waitFor();
   assert.equal(await card.isVisible(), true);
-  await openActions(ISIN.IND);
-  assert.equal(await actionItem(ISIN.IND, "Fix").count(), 0);
-  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
-  assert.equal(await actionItem(ISIN.IND).getByText("There are archived accounts that may hold PMS trades.", { exact: true }).isVisible(), true);
-  assert.equal(await actionItem(ISIN.IND).getByText(/Fix listing/).count(), 0);
-  await rowActions(ISIN.IND).click();
-  await row.getByRole("button", { name: "Check archived accounts" }).hover();
-  await frame.getByRole("tooltip").getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
-  assert.equal(await frame.getByRole("tooltip").getByText(/Fix listing/).count(), 0);
-
+  assert.equal(await actionEnabled(lock(ISIN.IND)), false, "one change at a time");
   await row.getByRole("button", { name: "Close", exact: true }).click();
-  await openActions(ISIN.IND);
-  await actionItem(ISIN.IND, "Fix").waitFor();
-  assert.equal(await actionEnabled(actionItem(ISIN.IND)), false);
-  assert.equal(await actionItem(ISIN.IND).getByText(/⋯ → Fix listing…/).isVisible(), true);
-  await rowActions(ISIN.IND).click();
-  await row.getByRole("button", { name: "Check archived accounts" }).hover();
-  await frame.getByRole("tooltip").getByText(/Use the row’s ⋯ → Fix listing… in Settings/).waitFor();
+  await waitAction(ISIN.IND, "Fix");
+  await lock(ISIN.IND).hover();
+  await frame.getByRole("tooltip").getByText("There are archived accounts that may hold PMS trades.", { exact: true }).waitFor();
+  await clickAction(ISIN.IND, "Fix");
+  await row.getByText("An archived account may hold trades for this listing. Pick the right listing here; the next step names the archived accounts.", { exact: true }).waitFor();
 });
 
 test("browser turns: an unfinished import still blocks Change when listing proof expires", { skip }, async () => {
@@ -3462,7 +3361,7 @@ test("browser turns: an unfinished import still blocks Change when listing proof
   const block = settingsBlock();
   await block.waitFor({ timeout: 4_000 });
   assert.equal(await frame.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Refresh", exact: true }).isEnabled(), true);
-  assert.equal(await disabledAction(ISIN.IND), true);
+  assert.equal(await controlOff(ISIN.IND), true);
   await h(() => window.harness.releaseCalls("blocked proof"));
 });
 
@@ -3493,7 +3392,7 @@ test("browser turns: a later account read failure preserves the unfinished impor
     assert.equal(await block.count(), 1, `${failure}: the earlier record still blocks Change`);
     assert.equal(await settings.getByRole("table", { name: "Confirmed listings" }).isVisible(), true);
     assert.equal(await settings.getByRole("button", { name: "Refresh", exact: true }).isEnabled(), true);
-    assert.equal(await disabledAction(ISIN.IND), true);
+    assert.equal(await controlOff(ISIN.IND), true);
     if (failure === "expire") {
       assert.equal(await h(() => window.harness.heldCalls("later record")), 1);
       await h(() => window.harness.releaseCalls("later record"));
@@ -3877,6 +3776,9 @@ test("browser: a change between the check and Import shows the new check, its re
   const notice = frame.locator("[data-rerun-notice]");
   await notice.waitFor();
   assert.equal(await notice.textContent(), "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.");
+  // Said once, in the region that said the import's steps.
+  assert.equal(await frame.locator("[data-import-said]").textContent(), await notice.textContent());
+  assert.equal(await notice.evaluate((element) => element.closest("[role=status], [aria-live]")), null);
   await settleChecked();
   const s = await screen();
   assert.equal(s.verdict, "differs");
@@ -4016,7 +3918,7 @@ test("browser: saved bindings stay out of the listing summary after a holdings t
   assert.equal(await unimportedListings.count(), 0);
 });
 
-test("browser: an import shows how long it has run, its only count, through the wait for the holdings", { skip }, async () => {
+test("browser: an import lists its steps and how long it has run, its only count, through the wait for the holdings", { skip }, async () => {
   await reset();
   await check(S01(), "import timer: first run");
   assert.equal(await h(() => window.harness.tickers()), 0);
@@ -4027,33 +3929,45 @@ test("browser: an import shows how long it has run, its only count, through the 
     await frame.waitForFunction((text) => document.querySelector("[data-import-elapsed]")?.textContent === text, text, { timeout: 5_000 });
   };
   const slow = frame.locator("[data-slow-wait]");
+  const steps = () => frame.locator("[data-step]").evaluateAll((all) => all.map((s) => [s.dataset.step, s.getAttribute("aria-current") ?? (s.textContent.includes("(done)") ? "done" : "")].join(" ").trim()));
+  const waiting = frame.locator('[data-step="wait"]');
+  // What a screen reader hears, in a region that's there, and empty, before the import starts.
+  const heard = () => h(() => window.heard.splice(0));
+  assert.equal(await frame.locator('[data-import-said][role="status"]').textContent(), "");
+  await h(() => {
+    window.heard = [];
+    const said = document.querySelector("[data-import-said]");
+    new MutationObserver(() => window.heard.push(said.textContent)).observe(said, { childList: true, characterData: true, subtree: true });
+  });
   await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
   await button("Import").click();
   await frame.waitForFunction(() => window.harness.heldCalls() > 0);
-  await at(0, "Importing for 0 s");
-  await at(20_000, "Importing for 20 s");
-  await at(39_999, "Importing for 59 s");
-  await at(1, "Importing for 1 min 00 s");
+  await at(0, "0 s");
+  await at(20_000, "20 s");
+  await at(39_999, "59 s");
+  await at(1, "1 min 00 s");
+  assert.deepEqual(await steps(), ["rerun done", "stage done", "import step", "read-back", "wait", "publish"]);
+  assert.equal(await waiting.textContent(), "Wait for Wealthfolio's holdings to match the statementThis can take up to 2 minutes.");
   assert.equal(await h(() => window.harness.tickers()), 1);
   await h(() => { window.harness.releaseCalls(); window.harness.holdCalls("holdings"); });
   await frame.locator('[data-stage="wait"]').waitFor();
   // The count runs on through the wait, whose limit is in words; its 30 seconds start with it, a minute into the import.
-  await at(0, "Importing for 1 min 00 s");
-  assert.equal(await frame.locator("[data-stage]").textContent(), "Waiting up to 2 minutes for Wealthfolio's holdings to match the statement…");
-  await at(29_999, "Importing for 1 min 29 s");
+  await at(0, "1 min 00 s");
+  assert.equal((await heard()).at(-1), "Wait for Wealthfolio's holdings to match the statement. This can take up to 2 minutes.");
+  assert.deepEqual(await steps(), ["rerun done", "stage done", "import done", "read-back done", "wait step", "publish"]);
+  await at(29_999, "1 min 29 s");
   assert.equal(await slow.count(), 0);
-  await at(1, "Importing for 1 min 30 s");
+  await at(1, "1 min 30 s");
   const note = "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the 2 minutes run out, the page says how to finish the import.";
   assert.equal(await slow.textContent(), note);
-  // One status region holds the stage and the note, so both are announced; the ticking time is in no live region.
-  assert.deepEqual(await h(() => {
-    const live = (selector) => document.querySelector(selector).closest("[role], [aria-live]");
-    const status = live("[data-stage] > p");
-    return { status: status?.getAttribute("role"), off: status?.getAttribute("aria-live") ?? null, busy: status?.closest("[aria-busy='true']") !== null, note: live("[data-slow-wait]") === status, time: live("[data-import-elapsed]") === null };
-  }), { status: "status", off: null, busy: false, note: true, time: true });
+  // Slow, it's said once, without the step again; the ticking time is in no live region.
+  assert.deepEqual(await heard(), [note]);
+  assert.equal(await h(() => document.querySelector("[data-import-progress]").closest("[role=status], [aria-live], [aria-busy=true]") === null
+    && document.querySelector("[data-import-progress] [role=status], [data-import-progress] [aria-live]") === null), true);
   // Past the limit, until the wait sees it.
-  await at(91_001, "Importing for 3 min 01 s");
+  await at(91_001, "3 min 01 s");
   assert.equal(await slow.textContent(), note);
+  assert.deepEqual(await heard(), []);
   // The time runs out while Settings' read after the import is held: the outcome shows alone, its timer stopped.
   await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls(); });
   const failed = frame.locator('[data-outcome="failed"][data-error="holdings-timeout"]');
@@ -4066,8 +3980,80 @@ test("browser: an import shows how long it has run, its only count, through the 
   // As the note says, the page says how to finish it.
   await failed.getByRole("button", { name: "Check again" }).click();
   await settleChecked();
+  // Every step it lists, and the one it's on, whenever either changes.
+  await h(() => {
+    window.seenSteps = [];
+    new MutationObserver(() => {
+      const all = [...document.querySelectorAll("[data-step]")];
+      const seen = `${all.map((s) => s.dataset.step).join(" ")}: ${all.filter((s) => s.ariaCurrent === "step").map((s) => s.dataset.step).join(" ")}`;
+      if (all.length && window.seenSteps.at(-1) !== seen) window.seenSteps.push(seen);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-current"] });
+  });
+  const seenSteps = () => h(() => window.seenSteps.splice(0));
+  const current = () => frame.locator('[data-step][aria-current="step"]').evaluateAll((all) => all.map((s) => s.dataset.step));
+  // The activities are read back once more after the wait: that's part of saving, so the steps never go back.
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("holdings", undefined, "the wait"); });
   await button("Finish the import").click();
-  await frame.locator('[data-outcome="imported"]').waitFor();
+  await frame.locator('[data-stage="wait"]').waitFor();
+  await h(() => { window.harness.holdCalls("listActivities", undefined, "after the wait"); window.harness.releaseCalls("the wait"); });
+  // With nothing sent, the holdings count once two reads a poll apart match: the clock moves on between them.
+  await sleep(500);
+  await h(() => window.harness.advance(10_000));
+  await frame.waitForFunction(() => window.harness.heldCalls("after the wait") > 0);
+  await frame.locator('[data-stage="read-back"]').waitFor();
+  assert.deepEqual(await current(), ["publish"]);
+  // All its activities had landed, so that step sent none, and says so.
+  assert.equal(await frame.locator('[data-step="import"]').textContent(), "No new activities to send (done)");
+  await at(55_000, "1 min 05 s");
+  await h(() => { window.harness.holdCalls("storageGet", "isins", "settings after"); window.harness.releaseCalls("after the wait"); });
+  const imported = frame.locator('[data-outcome="imported"]');
+  await imported.waitFor();
+  const done = "Done in 1 min 05 s. Nothing new was sent.";
+  assert.equal(await imported.locator("p").first().textContent(), done);
+  const said = await heard();
+  assert.equal(new Set(said).size, said.length, "nothing is said twice");
+  assert.match(said.at(-1), new RegExp(`^${done.replaceAll(".", "\\.")} Wealthfolio's holdings match the statement\\. The add-on saved this import`));
+  // Settings is read after it, ten seconds on, and the page drawn again: the same.
+  await h(() => { window.harness.advance(10_000); window.harness.releaseCalls("settings after"); });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await imported.locator("p").first().textContent(), done);
+  await h(() => window.harness.resumeClock());
+  // (Steps that pass within one render are never drawn.)
+  const all = ["rerun", "stage", "import", "read-back", "wait", "publish"];
+  const forward = async (listed) => {
+    const seen = await seenSteps();
+    assert.deepEqual(seen, listed.map((step) => `${listed.join(" ")}: ${step}`).filter((s) => seen.includes(s)));
+    return seen.map((s) => s.split(": ")[1]);
+  };
+  assert.deepEqual((await forward(all)).slice(-2), ["wait", "publish"]);
+  // With nothing to send there's no wait for the holdings, and none is listed.
+  await check(S01(), "import timer: again", { firstRun: false });
+  await button("Import").click();
+  await imported.waitFor();
+  assert.equal((await forward(all.filter((step) => step !== "wait"))).at(-1), "publish");
+});
+
+test("browser: a finished import says how long it took, whatever comes after it", { skip }, async () => {
+  await reset();
+  await check(S01(), "import duration: first run");
+  await h(() => { window.harness.freezeClock(); window.harness.holdCalls("checkImport"); });
+  await button("Import").click();
+  await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+  await h(() => {
+    window.harness.advance(61_000);
+    window.harness.holdCalls("storageGet", "isins", "settings after");
+    window.harness.releaseCalls();
+  });
+  const title = frame.locator('[data-outcome="imported"] p').first();
+  await title.waitFor();
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.");
+  await h(() => window.harness.advance(10_000));
+  await sleep(1_200);
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.", "Settings' read after it isn't counted");
+  await h(() => { window.harness.releaseCalls("settings after"); window.harness.clearHooks(); });
+  await frame.locator("[data-writing]").waitFor({ state: "detached" });
+  assert.equal(await title.textContent(), "Imported 20 activities in 1 min 01 s.", "nor when that's done and the page is drawn again");
+  await h(() => window.harness.resumeClock());
 });
 
 test("browser: an import whose lock request rejects shows a fixed retry error", { skip }, async () => {
