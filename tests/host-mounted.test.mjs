@@ -3163,12 +3163,21 @@ test("mounted: Cancel stays in reach when the line being confirmed goes while th
     host.storage.set("listing:584e5345:4558414c54", isin);
     host.storage.set("isin:" + isin, JSON.stringify({ symbol: "EXALT", exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
     host.hooks.push(async ({ name, phase, args }) => { if (phase === "before" && name === "storageGet" && args[0] === "listing:584e5345:4558504f57") await new Promise((resolve) => { window.releaseHung = resolve; }); });
+    // The accounts are held, too, until the line has its own Cancel; and its fold lasts until the test ends it.
+    window.heldAccounts = [];
+    host.hooks.push(async ({ name, phase }) => { if (phase === "before" && name === "listAccounts" && window.heldAccounts) await new Promise((resolve) => { window.heldAccounts.push(resolve); }); });
+    window.folds = [];
+    Element.prototype.animate = function () { const motion = { cancel() {}, onfinish: null }; window.folds.push(motion); return motion; };
   }, IND[1]);
   await line(p, IND[1]).getByRole("button", { name: "Confirm this listing" }).click();
+  await line(p, IND[1]).getByRole("button", { name: "Cancel", exact: true }).waitFor();
+  await p.evaluate(() => { const held = window.heldAccounts; window.heldAccounts = undefined; held.forEach((release) => release()); });
   await p.waitForFunction(() => window.releaseHung);
   const cancel = p.getByRole("button", { name: "Cancel", exact: true });
+  await line(p, IND[1]).locator("[data-folding]").waitFor({ state: "attached" });
   await cancel.waitFor();
-  assert.equal(await p.locator("button").evaluateAll((all) => all.filter((b) => b.textContent === "Cancel").length), 1, "nor a second one on a line folding away");
+  assert.equal(await p.locator("button").evaluateAll((all) => all.filter((b) => b.textContent === "Cancel").length), 1, "nor a second one on the line folding away");
+  await p.evaluate(() => window.folds.forEach((motion) => motion.onfinish?.()));
   await cancel.click();
   await p.getByRole("button", { name: "Refresh", exact: true }).waitFor();
   await p.evaluate(() => window.releaseHung());
