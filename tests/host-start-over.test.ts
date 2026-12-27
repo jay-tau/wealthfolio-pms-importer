@@ -97,7 +97,7 @@ test("Start over: an account it can't read, or a listing it can't", async () => 
   const real = f.host.listAccounts.bind(f.host);
   f.host.listAccounts = async () => [...await real(), { id: "made-up-broken" }] as never;
   const before = f.host.snapshot();
-  const review = { accounts: [], archived: [], listings: [IND, POW, ETF].map((isin) => ({ isin, text: f.host.storage.get(listingKey(isin))! })) };
+  const review = { accounts: [], archived: [], records: new Map(), listings: [IND, POW, ETF].map((isin) => ({ isin, text: f.host.storage.get(listingKey(isin))! })) };
   assert.equal(await reviewStartOver(f.deps), undefined);
   assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "unprovable", cleared: 0 });
   // One whose ID the add-on could never import into, too: an activity can have been moved there.
@@ -219,9 +219,10 @@ test("Start over: everything is asked again before each further account's histor
   assert.deepEqual(await startOver(whole.f.deps, whole.review), { kind: "done", cleared: 3 });
   assert.deepEqual(kept(whole.f.host), [INDEX_KEY]);
   const staged = serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } });
-  for (const change of ["activity elsewhere", "saved again", "staged at the last moment", "gone at the last moment", "the next one's staged"] as const) {
+  for (const change of ["activity elsewhere", "saved again", "staged at the last moment", "gone at the last moment", "the next one's staged", "back as it was"] as const) {
     const { f, first, second, review } = await twoSaved();
     const third = f.host.addAccount({ name: "EXAMPLE THIRD" });
+    const before = f.host.storage.get(accountKey(first))!;
     let done = false;
     let recordReads = 0;
     f.host.hooks.push((e) => {
@@ -236,6 +237,8 @@ test("Start over: everything is asked again before each further account's histor
       } else if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(first)) {
         done = true;
         if (change === "activity elsewhere") f.host.addForeignRow(third.id, { sourceRecordId: "addon:pms-importer:example-moved" });
+        // (Reported deleted, and there again: it isn't cleared over and over.)
+        else if (change === "back as it was") f.host.storage.set(accountKey(first), before);
         else f.host.storage.set(accountKey(change === "saved again" ? first : second), staged);
       }
     });
@@ -252,6 +255,30 @@ test("Start over: everything is asked again before each further account's histor
   const review = (await reviewStartOver(f.deps))!;
   f.host.hooks.push((e) => { if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(first)) f.host.accounts.reverse(); });
   assert.deepEqual(await startOver(f.deps, review), { kind: "done", cleared: 3 });
+});
+
+test("Start over: only the histories shown are cleared: one saved or changed since stops it before anything goes", async () => {
+  for (const change of ["staged again", "staged in another", "forgotten"] as const) {
+    const f = await imported();
+    f.deleteImports(f.id);
+    const other = f.host.addAccount({ name: "EXAMPLE SECOND PMS" });
+    const saved = f.host.storage.get(accountKey(f.id))!;
+    if (change !== "staged in another") f.host.storage.set(accountKey(other.id), saved);
+    const review = (await reviewStartOver(f.deps))!;
+    // Another tab stages an import, which has sent nothing yet, or forgets the account.
+    const staged = serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } });
+    if (change === "forgotten") f.host.storage.delete(accountKey(other.id));
+    else f.host.storage.set(accountKey(other.id), staged);
+    const before = f.host.snapshot();
+    if (change === "forgotten") {
+      assert.deepEqual(await startOver(f.deps, review), { kind: "done", cleared: 3 });
+      continue;
+    }
+    assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: "changed", cleared: 0 }, change);
+    assert.equal(f.host.snapshot(), before, change);
+    // Shown again, it's the user's to clear.
+    assert.deepEqual(await reviewed(f.deps), { kind: "done", cleared: 3 }, change);
+  }
 });
 
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {
@@ -274,22 +301,31 @@ test("Start over: stopped at any call, it counts what it cleared, and pressing i
   const total = whole.calls.length - calls;
   assert.ok(total > 40, `only ${total} calls`);
   const kinds = new Set<string>();
-  for (const phase of ["before", "after"] as const) for (let at = 1; at <= total; at++) {
+  // One call fails, or the page is closed there: no later call is made.
+  for (const closed of [false, true]) for (const phase of ["before", "after"] as const) for (let at = 1; at <= total; at++) {
     const host = f.host.fork();
     let n = 0;
-    host.hooks.push((e) => { if (e.phase === phase && ++n === at) throw new Error("lost"); });
+    let gone = false;
+    host.hooks.push((e) => {
+      if (!gone && (e.phase !== phase || ++n !== at)) return;
+      gone = closed;
+      throw new Error("lost");
+    });
     const deps = { ...f.deps, host };
     const first = await startOver(deps, review);
-    kinds.add(first.kind);
     host.hooks = [];
-    const label = `${phase} ${at}`;
+    const label = `${closed ? "closed" : "lost"} ${phase} ${at}`;
     const left = [IND, POW, ETF].filter((isin) => host.storage.has(listingKey(isin)));
-    assert.equal(first.cleared, 3 - left.length, label);
-    // Said to be done only when it is, whatever reply was lost; and not done, there's something left for Settings to offer
-    // it for, or it says that all shown is clear and only the last look failed.
-    const history = host.storage.has(accountKey(f.id));
-    const unchecked = first.kind === "stopped" && first.reason === "unchecked";
-    assert.equal(first.kind === "done" || unchecked, left.length === 0 && !history, `${label}: ${first.kind}`);
+    // (Closed, there's nobody to tell.)
+    if (!closed) {
+      kinds.add(first.kind);
+      assert.equal(first.cleared, 3 - left.length, label);
+      // Said to be done only when it is, whatever reply was lost; and not done, there's something left for Settings to offer
+      // it for, or it says that all shown is clear and only the last look failed.
+      const history = host.storage.has(accountKey(f.id));
+      const unchecked = first.kind === "stopped" && first.reason === "unchecked";
+      assert.equal(first.kind === "done" || unchecked, left.length === 0 && !history, `${label}: ${first.kind}`);
+    }
     for (const isin of left) await readListing(host, isin);
     const w = { ...f.w, host, deps };
     assert.equal((await reviewed(restart(w).deps)).kind, "done", label);

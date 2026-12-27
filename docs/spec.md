@@ -1624,8 +1624,8 @@ imported (a deposit or a charge as much as a trade), or unarchives it and checks
 can't read stops it, even one whose ID it could never import into: an activity can have been moved there. What it says
 is read again whenever Settings reads its lists again or another drop is shown, and an answer goes with the reading it was given to.
 
-**Clear everything** takes the page's write turn and reads all of that again: no add-on activity left, and the archived accounts and the listings the
-ones shown. Every account with a record must also be one Forget wouldn't refuse at once: active, not
+**Clear everything** takes the page's write turn and reads all of that again: no add-on activity left, the archived accounts and the listings the
+ones shown, and no saved history but those shown, unchanged: an import another tab has staged since stops it. Every account with a record must also be one Forget wouldn't refuse at once: active, not
 archived, and, asked right before its activities are read, with no import that may still land. The accounts and their records are read once more at the end and must be the same.
 Only then does it forget the first, and only while its record is the one just read. All of that is read again before each further account's. On the listings' queue it then deletes each `isin:` mapping it showed, one
 at a time. Before each delete, as one validation group (§7.2's tab rule): Wealthfolio's accounts, none with a record (one means

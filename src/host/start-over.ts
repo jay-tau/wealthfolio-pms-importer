@@ -4,8 +4,8 @@
 // is asked again by itself once the account is gone.
 //
 // 1. Read again what the screen showed: no add-on activity in any account Wealthfolio lists, the same
-//    archived accounts, whose activities 3.14.0 doesn't list and the user has answered for, and the same
-//    listings. Every account with a record must be one Forget can finish, before the first is forgotten.
+//    archived accounts, whose activities 3.14.0 doesn't list and the user has answered for, the same
+//    listings, and no history but those it showed. Every account with a record must be one Forget can finish, before the first is forgotten.
 // 2. Forget each account that has a record, as "Forget this account" does (forget.ts).
 // 3. On LISTINGS_LOCK, delete each confirmed listing. Before each delete, as one validation group (spec
 //    §7.2's tab rule): the accounts, none with a record, and their activities, none the add-on's, then
@@ -35,6 +35,8 @@ export interface StartOverReview {
   archived: Named[];
   /** The confirmed listings, as saved: one the add-on can't read is cleared like the rest. */
   listings: { isin: string; text: string }[];
+  /** Each account's saved history as read, or that it has none: one saved since isn't cleared. */
+  records: ReadonlyMap<string, RecordRead>;
 }
 /**
  * Why it stopped: the user's to clear up first, or something that changed since the screen's reading.
@@ -49,9 +51,7 @@ export type StartOverOutcome = { /** How many listings it cleared. */ cleared: n
   | { kind: "failed"; error: HostError });
 
 const named = ({ id, name }: HostAccount): Named => ({ id, name });
-const archivedOf = ({ accounts }: AccountList) => accounts.filter(({ isArchived }) => isArchived).map(named).sort(byId);
-/** Wealthfolio may list the same accounts in another order next time. */
-const byId = (a: Named, b: Named) => (a.id < b.id ? -1 : 1);
+const archivedOf = ({ accounts }: AccountList) => accounts.filter(({ isArchived }) => isArchived).map(named).sort((a, b) => (a.id < b.id ? -1 : 1));
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 async function readSaved(host: HostPort, signal?: AbortSignal): Promise<StartOverReview["listings"]> {
@@ -71,7 +71,7 @@ type Stopped = { kind: "stopped"; reason: StartOverStop } | { kind: "account"; n
  * wouldn't refuse at once. That's asked right before its activities are read, so an import that may still land has
  * had its time, and what it landed is seen; and the accounts and their records are read once more at the end, unchanged.
  */
-async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<(StartOverReview & { records: ReadonlyMap<string, RecordRead> }) | Stopped> {
+async function readLeft(deps: HostDeps, final: boolean, signal?: AbortSignal): Promise<StartOverReview | Stopped> {
   const { host } = deps;
   signal?.throwIfAborted();
   const list = await readAccounts(host);
@@ -123,9 +123,7 @@ const isHidden = ({ isArchived, isActive }: HostAccount) => isArchived || !isAct
 /** Read-only. Undefined when what's left can't be shown: Wealthfolio listed an account the add-on can't read. */
 export async function reviewStartOver(deps: HostDeps, signal?: AbortSignal): Promise<StartOverReview | undefined> {
   const left = await readLeft(deps, false, signal);
-  if ("kind" in left) return undefined;
-  const { accounts, archived, listings } = left;
-  return { accounts, archived, listings };
+  return "kind" in left ? undefined : left;
 }
 
 /** Clears what `review` showed; the user has said that its archived accounts hold none of the add-on's activities. */
@@ -133,21 +131,21 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
   let cleared = 0;
   try {
     // No history goes unless every one left can, and nothing imported is left in any account: asked before each.
-    let approved: { id: string; name: string; record: RecordRead | undefined }[] | undefined;
+    const shown = new Map(review.records);
     for (;;) {
       const now = await readLeft(deps, true);
       if ("kind" in now) return { ...now, cleared };
       if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
       if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
       if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
-      const left = now.accounts.map(({ id, name }) => ({ id, name, record: now.records.get(id) })).sort(byId);
-      // Only the histories the first pass found are cleared: one saved since is another tab's.
-      if (approved && !same(left, approved)) return { kind: "stopped", reason: "changed", cleared };
-      const [next, ...rest] = left;
+      // Only the histories shown are cleared: one saved since, in any account, is another tab's. (One forgotten since is no matter.)
+      if (now.accounts.some(({ id }) => !same(now.records.get(id), shown.get(id)))) return { kind: "stopped", reason: "changed", cleared };
+      const [next] = now.accounts;
       if (!next) break;
-      approved = rest;
-      const { id, name, record } = next;
-      const outcome = await forgetAccount(deps, id, { expected: record });
+      const { id, name } = next;
+      const outcome = await forgetAccount(deps, id, { expected: shown.get(id) });
+      // Found again, it's another's.
+      shown.delete(id);
       if (outcome.kind === "stopped") return { kind: "stopped", reason: "changed", cleared };
       // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
       if (outcome.kind === "activities-remain") return { kind: "stopped", reason: "activities-remain", cleared };
