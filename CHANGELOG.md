@@ -44,8 +44,9 @@ names for changing a listing, and no clear way to start over.
   in your statement beside the listing found, with **Confirm all** after the last one. **Change**
   fixes one in place. While they're saved, each line is ticked where it is and nothing moves. (#41)
 - **Start over from Settings.** **Start over…** says what to delete in Wealthfolio first, then clears
-  the add-on's import history and confirmed listings. To import again with the same listings you don't
-  need it: delete the account in Wealthfolio and add its files again. (#42)
+  the import history of the accounts Wealthfolio lists and every confirmed listing. To import again
+  with the same listings you don't need it: delete the account in Wealthfolio and add its files
+  again. (#42)
 - **Securities Wealthfolio already has are matched too.** They always had to be picked by hand before.
   Now one is matched when both its ticker and its name agree. (#42)
 - **One way to change a listing.** The icon before each ticker always changes it. If activities are
