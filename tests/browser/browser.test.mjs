@@ -5110,8 +5110,8 @@ test("browser listings: Start over is there for saved listings the add-on can't 
 test("browser listings: Start over's \"cleared\" goes once Settings reads something saved again, though its own refresh failed", { skip }, async () => {
   await reset();
   await check(S01(), "cleared notice: first run");
-  // Settings' read of the listings right after the clearing fails, so it still shows what it had.
-  await h(() => window.harness.failIndexReadAfterStartOver());
+  // Settings' read of the listings right after the clearing (Start over's own last look is the first) fails, so it still shows what it had.
+  await h(() => window.harness.failIndexReadOnceCleared(2));
   await button("Start over…").click();
   await button("Clear everything").click();
   const notice = frame.locator('[data-start-over-outcome="done"]');
@@ -5124,6 +5124,16 @@ test("browser listings: Start over's \"cleared\" goes once Settings reads someth
   await button("Refresh").click();
   await frame.getByText("Couldn't read the confirmed listings.").waitFor({ state: "detached" });
   await mappingRow(ISIN.IND).first().waitFor();
+  assert.equal(await notice.count(), 0);
+  // Cleared again; another tab imports. Refresh finds the account, though it can't read the listings.
+  await button("Start over…").click();
+  await button("Clear everything").click();
+  await notice.waitFor();
+  await frame.getByText("No listing is confirmed yet.").waitFor();
+  await h(() => { window.harness.failIndexReadOnceCleared(1); window.harness.addArchivedAccount("Example Other Tab", true); });
+  await button("Refresh").click();
+  await frame.getByText("Couldn't read the confirmed listings.").waitFor();
+  await frame.getByText("Example Other Tab").first().waitFor();
   assert.equal(await notice.count(), 0);
 });
 

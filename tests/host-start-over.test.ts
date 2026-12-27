@@ -219,27 +219,39 @@ test("Start over: everything is asked again before each further account's histor
   assert.deepEqual(await startOver(whole.f.deps, whole.review), { kind: "done", cleared: 3 });
   assert.deepEqual(kept(whole.f.host), [INDEX_KEY]);
   const staged = serializeRecord({ fingerprint: "e".repeat(64), timezone: TZ, generation: "other-tab", to: null, digest: digestOf([], null), intervalDates: [], batch: { from: "2026-11-01", to: "2026-12-31", planHash: "e".repeat(64) } });
-  for (const change of ["activity elsewhere", "saved again", "staged at the last moment"] as const) {
+  for (const change of ["activity elsewhere", "saved again", "staged at the last moment", "gone at the last moment", "the next one's staged"] as const) {
     const { f, first, second, review } = await twoSaved();
     const third = f.host.addAccount({ name: "EXAMPLE THIRD" });
     let done = false;
     let recordReads = 0;
     f.host.hooks.push((e) => {
       if (done) return;
-      if (change === "staged at the last moment") {
-        // The first account's record: read twice by the pass, then by Forget, which finds another tab's.
-        if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(first) && ++recordReads === 3) { done = true; f.host.storage.set(accountKey(first), staged); }
+      if (change === "staged at the last moment" || change === "gone at the last moment") {
+        // The first account's record: read twice by the pass, then by Forget, which finds another tab's, or none.
+        if (e.name === "storageGet" && e.phase === "before" && e.args[0] === accountKey(first) && ++recordReads === 3) {
+          done = true;
+          if (change === "gone at the last moment") f.host.storage.delete(accountKey(first));
+          else f.host.storage.set(accountKey(first), staged);
+        }
       } else if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(first)) {
         done = true;
         if (change === "activity elsewhere") f.host.addForeignRow(third.id, { sourceRecordId: "addon:pms-importer:example-moved" });
-        else f.host.storage.set(accountKey(first), staged);
+        else f.host.storage.set(accountKey(change === "saved again" ? first : second), staged);
       }
     });
     assert.deepEqual(await startOver(f.deps, review), { kind: "stopped", reason: change === "activity elsewhere" ? "activities-remain" : "changed", cleared: 0 }, change);
     assert.equal(done, true, change);
     assert.equal(f.host.storage.has(accountKey(second)), true, `${change}: the second account keeps its history`);
-    if (change !== "activity elsewhere") assert.equal(f.host.storage.get(accountKey(first)), staged, `${change}: the other tab's record stays`);
+    const theirs = change === "the next one's staged" ? second : change === "saved again" || change === "staged at the last moment" ? first : undefined;
+    if (theirs) assert.equal(f.host.storage.get(accountKey(theirs)), staged, `${change}: the other tab's record stays`);
   }
+  // Wealthfolio lists the accounts in another order after the first history goes: nothing changed.
+  const { f, first } = await twoSaved();
+  const third = f.host.addAccount({ name: "EXAMPLE THIRD PMS" });
+  f.host.storage.set(accountKey(third.id), f.host.storage.get(accountKey(first))!);
+  const review = (await reviewStartOver(f.deps))!;
+  f.host.hooks.push((e) => { if (e.name === "storageDelete" && e.phase === "after" && e.args[0] === accountKey(first)) f.host.accounts.reverse(); });
+  assert.deepEqual(await startOver(f.deps, review), { kind: "done", cleared: 3 });
 });
 
 test("Start over: only what was shown is cleared: a listing confirmed or changed since stops it before anything goes", async () => {

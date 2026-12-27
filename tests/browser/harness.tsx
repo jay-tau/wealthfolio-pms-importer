@@ -394,12 +394,12 @@ const harness = {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
   enrichAssets: () => host.enrichAssets(),
-  /** Once every mapping is gone, the index read after Start over's own last look fails: Settings' refresh. */
-  failIndexReadAfterStartOver() {
+  /** Once every mapping is gone, the nth index read from now fails. */
+  failIndexReadOnceCleared(nth: number) {
     let reads = 0;
     host.hooks.push(({ name, phase, args }) => {
       if (name !== "storageGet" || phase !== "before" || args[0] !== INDEX_KEY || [...host.storage.keys()].some((key) => key.startsWith("isin:"))) return;
-      if (++reads === 2) throw new Error("unreachable");
+      if (++reads === nth) throw new Error("unreachable");
     });
   },
   /** Another tab confirms a listing. */

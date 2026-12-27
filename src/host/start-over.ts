@@ -49,7 +49,9 @@ export type StartOverOutcome = { /** How many listings it cleared. */ cleared: n
   | { kind: "failed"; error: HostError });
 
 const named = ({ id, name }: HostAccount): Named => ({ id, name });
-const archivedOf = ({ accounts }: AccountList) => accounts.filter(({ isArchived }) => isArchived).map(named).sort((a, b) => (a.id < b.id ? -1 : 1));
+const archivedOf = ({ accounts }: AccountList) => accounts.filter(({ isArchived }) => isArchived).map(named).sort(byId);
+/** Wealthfolio may list the same accounts in another order next time. */
+const byId = (a: Named, b: Named) => (a.id < b.id ? -1 : 1);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 async function readSaved(host: HostPort, signal?: AbortSignal): Promise<StartOverReview["listings"]> {
@@ -138,7 +140,7 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
       if (!same(now.archived, review.archived)) return { kind: "stopped", reason: "archived", cleared };
       if (now.accounts.some(({ count }) => count > 0)) return { kind: "stopped", reason: "activities-remain", cleared };
       if (!same(now.listings, review.listings)) return { kind: "stopped", reason: "changed", cleared };
-      const left = now.accounts.map(({ id, name }) => ({ id, name, record: now.records.get(id) }));
+      const left = now.accounts.map(({ id, name }) => ({ id, name, record: now.records.get(id) })).sort(byId);
       // Only the histories the first pass found are cleared: one saved since is another tab's.
       if (approved && !same(left, approved)) return { kind: "stopped", reason: "changed", cleared };
       const [next, ...rest] = left;
@@ -149,7 +151,7 @@ export async function startOver(deps: HostDeps, review: StartOverReview): Promis
       if (outcome.kind === "stopped") return { kind: "stopped", reason: "changed", cleared };
       // (Said as Start over says it: its panel names the account, and what to watch for before deleting anything.)
       if (outcome.kind === "activities-remain") return { kind: "stopped", reason: "activities-remain", cleared };
-      const gone = outcome.kind === "forgotten" || outcome.kind === "nothing" || (outcome.kind === "failed" && outcome.recordState === "gone");
+      const gone = outcome.kind === "forgotten" || (outcome.kind === "failed" && outcome.recordState === "gone");
       if (!gone) return { kind: "account", name, outcome, cleared };
     }
     const reason = await deps.locks.run(LISTINGS_LOCK, () => clearListings(deps, review, () => { cleared++; }));

@@ -122,8 +122,8 @@ async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean, e
   const { host } = deps;
   if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
   const first = await readRecord(host, accountId, deps);
-  if (first.kind === "none") return { kind: "nothing" };
   if (expected && JSON.stringify(first) !== JSON.stringify(expected)) return { kind: "stopped", reason: "record-changed" };
+  if (first.kind === "none") return { kind: "nothing" };
   // The hold first: the activities that prove nothing is left are read only once an unsettled
   // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
   // hold assumes its writes are done by then, spec §7.2).

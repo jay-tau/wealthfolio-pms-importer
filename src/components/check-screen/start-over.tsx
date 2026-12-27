@@ -7,19 +7,21 @@ import { readWithinDeadline } from "../../host/read-deadline.ts";
 import { START_OVER, plural } from "./texts.ts";
 import { startOverText } from "./view.ts";
 
-export function StartOver({ deps, off, saved, reading: settingsReading, seen, run }: {
+export function StartOver({ deps, off, records, listings, listingsFailed, seen, run }: {
   deps: HostDeps;
   /** The page or Settings is busy. */
   off: boolean;
-  /** There's something saved to clear, or something saved that can't be listed. */
-  saved: boolean;
-  /** Settings' latest whole reading of its lists: another each time it succeeds. */
-  reading: unknown;
+  /** The accounts' saved histories and the confirmed listings, as Settings last read each: another array each time it could. */
+  records: readonly unknown[] | null | undefined;
+  listings: readonly unknown[] | undefined;
+  /** Its last read of the listings failed: some may be saved that it can't list. */
+  listingsFailed: boolean;
   /** Settings' latest attempt to read, and the drop shown: another, and what the panel says is read again. */
   seen: unknown;
   /** Runs it in the page's write turn; undefined when the turn is taken. */
   run: (clear: () => Promise<StartOverOutcome>) => Promise<StartOverOutcome | undefined>;
 }) {
+  const saved = Boolean(records?.length || listings?.length || listingsFailed);
   const [review, setReview] = useState<StartOverReview | "reading" | "failed">();
   /** The review whose archived accounts the user answered for: another one asks again. */
   const [answered, setAnswered] = useState<StartOverReview>();
@@ -38,11 +40,10 @@ export function StartOver({ deps, off, saved, reading: settingsReading, seen, ru
     (open ? panel : said ? outcome : button).current?.focus();
   }, [open, review, said]);
   useLayoutEffect(() => () => reading.current?.abort(), []);
-  // Once Settings has read its lists again and something is saved (an import, a listing confirmed), "cleared" no longer holds.
-  // (Not while it still shows what it read before the clearing.)
-  const savedNow = useRef(saved);
-  useLayoutEffect(() => { savedNow.current = saved; });
-  useLayoutEffect(() => { if (savedNow.current) setSaid((was) => was?.ok ? undefined : was); }, [settingsReading]);
+  // Once Settings reads either again and something is saved (an import, a listing confirmed), "cleared" no longer holds,
+  // whether or not it could read the other. (Until then it may still show what it read before the clearing.)
+  useLayoutEffect(() => { if (records?.length) setSaid((was) => was?.ok ? undefined : was); }, [records]);
+  useLayoutEffect(() => { if (listings?.length) setSaid((was) => was?.ok ? undefined : was); }, [listings]);
 
   const read = useCallback(async () => {
     reading.current?.abort();
