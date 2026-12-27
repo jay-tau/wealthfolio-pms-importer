@@ -75,14 +75,14 @@ export const FINDING_HINTS: Partial<Record<string, string>> = {
   "printed-prices": "This PMS's printed prices don't reproduce its cash, so the add-on can't import it exactly.",
 };
 
-/** Each stage of an import (spec §7.2 steps 1–4), as the page shows it while it runs. */
+/** Each stage of an import (spec §7.2 steps 1–4), as the page lists it while it runs. */
 export const IMPORT_STAGES: Record<ImportStage, string> = {
-  rerun: "Checking everything again against Wealthfolio",
-  stage: "Saving the import's plan",
-  import: "Sending the activities to Wealthfolio",
-  wait: "Waiting up to 2 minutes for Wealthfolio's holdings to match the statement",
-  "read-back": "Reading the stored activities back and checking them",
-  publish: "Saving the import history",
+  rerun: "Check everything again against Wealthfolio",
+  stage: "Save the import's plan",
+  import: "Send the activities to Wealthfolio",
+  "read-back": "Read the stored activities back and check them",
+  wait: "Wait for Wealthfolio's holdings to match the statement",
+  publish: "Save the import history",
 };
 
 const KIND_WORDS: Record<string, [string, string]> = {
@@ -117,7 +117,11 @@ export const TEXT = {
   analysing: "Pairing the Bank Book with the trades and replaying the lots…",
   checking: "Checking the reports against each other…",
   elapsed: (s: number) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`,
-  importElapsed: (time: string) => `Importing for ${time}`,
+  importing: "Importing",
+  stepDone: "done",
+  nothingToSend: "No new activities to send",
+  waitLimit: "This can take up to 2 minutes.",
+  waitDone: "They match.",
   slowWait: "This is taking a while. The activities are stored and checked, but Wealthfolio's holdings aren't confirmed yet. If the 2 minutes run out, the page says how to finish the import.",
   cancel: "Cancel",
   cancelled: "Stopped. Your files are still selected.",
@@ -149,8 +153,8 @@ export const TEXT = {
   holdingsAfter: "After the import, the add-on waits for Wealthfolio's holdings to match the statement.",
   lockingListingsTitle: "Listings with no imported activities recorded yet",
   lockingListingsHints: [
-    "Check these before you import. To change one, use its pencil, or its ⋯ if it has none, under Settings → Confirmed listings.",
-    "Importing locks them. To switch one after that, use its ⋯ → Fix listing… there. You'd have to delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten.",
+    "Check these before you import. To change one, use the icon beside its ticker under Settings → Confirmed listings.",
+    "After you import, changing one takes more steps: you'd have to delete all the add-on's activities in the affected accounts in Wealthfolio, then re-import from inception the accounts whose saved PMS history was forgotten.",
   ],
   archivedMayHoldTrades: "There are archived accounts that may hold PMS trades.",
   recoveryListingsHint: "This import is unfinished, so Settings can't change listings.",
@@ -165,8 +169,8 @@ export const TEXT = {
   heldOver: "The wait is over: check again.",
   checkAgain: "Check again",
   readAgain: "Refresh",
-  imported: (n: number) =>
-    `${n === 0 ? "Done. Nothing new was sent." : `Imported ${plural(n, "activity", "activities")}.`} The add-on saved this import in the account's import history. The next period continues from here and skips already-imported activities.`,
+  imported: (n: number, took: string) => n === 0 ? `Done in ${took}. Nothing new was sent.` : `Imported ${plural(n, "activity", "activities")} in ${took}.`,
+  importedNext: "The add-on saved this import in the account's import history. The next period continues from here and skips already-imported activities.",
   holdingsMatched: "Wealthfolio's holdings match the statement.",
   changed: "Something changed in Wealthfolio since the check, so nothing was imported. These are the new results.",
   refusedOnRerun: "The check found a problem when it ran again under the import's lock, so nothing was imported.",
@@ -191,8 +195,16 @@ export const TEXT = {
   forgetNo: "Keep it",
   listingsTitle: "Confirmed listings",
   listingsReadFailed: "Couldn't read the confirmed listings.",
-  lockedListing: "Locked: has imported activities",
+  lockedListing: "It has imported activities, so changing it takes steps",
   changeListing: "Change listing",
+  // Said before the guide has looked: it alone establishes which accounts are affected, and asks about archived ones first.
+  changeSteps: (symbol: string) => `If activities for ${symbol} are imported, changing its listing takes three steps:`,
+  changeStepList: [
+    "Pick the right listing here and choose Continue. If any account is archived, you're asked about those first.",
+    "In Wealthfolio, delete this add-on's activities, only from the accounts the guide then lists as having them.",
+    "Come back, choose Check again and switch. Then import again from inception the accounts whose saved history was forgotten.",
+  ],
+  changeArchived: "An archived account may hold trades for this listing. Pick the right listing here; the next step names the archived accounts.",
   listingNotChecked: "Not checked yet",
   listingChangesUnproven: "Couldn't check which listings can change. An account or its trades may be unavailable.",
   listingPrices: (symbol: string) => `Price symbol ${symbol}`,
