@@ -48,7 +48,8 @@ export function useStepInView(step: RefObject<HTMLElement | null>, stage: string
 /**
  * Keeps what's below the step where it is in the window, for a change made down there that ends with a step taller or
  * shorter than the last. Call what it returns just before that step is set: the window follows it by however far that moved
- * the step's end, which counts what the browser itself made of a page that got shorter.
+ * the step's end, which counts what the browser itself made of a page that got shorter. Not if what's below isn't in the
+ * window any more: then the user has left it.
  */
 export function usePlaceBelow(step: RefObject<HTMLElement | null>): () => void {
   const end = useRef<number>(undefined);
@@ -57,5 +58,8 @@ export function usePlaceBelow(step: RefObject<HTMLElement | null>): () => void {
     window.scrollBy(0, step.current.getBoundingClientRect().bottom - end.current);
     end.current = undefined;
   });
-  return useCallback(() => { end.current = step.current?.getBoundingClientRect().bottom; }, [step]);
+  return useCallback(() => {
+    const bottom = step.current?.getBoundingClientRect().bottom;
+    end.current = bottom !== undefined && bottom < window.innerHeight ? bottom : undefined;
+  }, [step]);
 }

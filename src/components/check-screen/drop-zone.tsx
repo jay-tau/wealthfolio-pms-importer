@@ -38,7 +38,12 @@ export function DropZone({ disabled, onFiles }: { disabled: boolean; onFiles: (f
         if (event.dataTransfer.files.length) onFiles([...event.dataTransfer.files]);
       }}
     >
-      <p className="text-muted-foreground">{disabled ? TEXT.dropDisabled : TEXT.dropHere}</p>
+      {/* As tall as the taller of the two, so nothing below moves when it's switched off and on. */}
+      <div className="text-muted-foreground" style={{ display: "grid" }}>
+        {[TEXT.dropHere, TEXT.dropDisabled].map((text) => (
+          <p key={text} style={{ gridArea: "1 / 1", visibility: (text === TEXT.dropDisabled) === disabled ? undefined : "hidden" }}>{text}</p>
+        ))}
+      </div>
       <input
         ref={input}
         type="file"

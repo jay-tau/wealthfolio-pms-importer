@@ -3884,18 +3884,22 @@ test("browser: when no worker can be made, the drop is checked in the frame and 
 
 /**
  * A window much shorter than the page, as a long list of securities makes it, in a browser that doesn't
- * hold its place when what's above changes (Chromium does by itself; not every browser has that).
+ * hold its place when what's above changes (Chromium does by itself; not every browser has that). `room` is more page below,
+ * as long as Settings is with many listings from earlier imports.
  */
-async function inShortWindow(run, { width = 1000, height = 420, anchored = false } = {}) {
+async function inShortWindow(run, { width = 1000, height = 420, anchored = false, room = 0 } = {}) {
   const viewport = tab.viewportSize();
   // (On both: with it off on the root alone, Chromium holds the page by its end.)
   const anchoring = (value) => h((value) => { for (const { style } of [document.documentElement, document.body]) style.overflowAnchor = value; }, value);
   await tab.setViewportSize({ width, height });
+  const padding = (value) => h((value) => { document.body.style.paddingBottom = value; }, value);
   if (!anchored) await anchoring("none");
+  await padding(`${room}px`);
   try {
     await run();
   } finally {
     await anchoring("");
+    await padding("");
     await tab.setViewportSize(viewport);
   }
 }
@@ -4015,10 +4019,10 @@ test("browser: a listing changed in Settings leaves everything there where it wa
     return h(() => window.stepsSeen);
   };
   // With Wealthfolio's styles, in a browser that holds its place by itself and in one that doesn't.
-  for (const anchored of [false, true]) {
-    await withStyles(1000, () => inShortWindow(async () => {
-      // Room below, so a card that closes doesn't bring the page's end up. (The window shows a whole card: closing one gives its row the focus, and that brings the row into view.)
-      await h(() => { document.body.style.paddingBottom = "1400px"; });
+  // (500 pixels wide, only one of the drop zone's two messages wraps.) There's room below, so a card that closes doesn't bring
+  // the page's end up, and the window shows a whole card: closing one gives its row the focus, and that brings the row into view.
+  for (const { width, anchored } of [{ width: 1000, anchored: false }, { width: 1000, anchored: true }, { width: 500, anchored: false }]) {
+    await withStyles(width, () => inShortWindow(async () => {
       for (const details of await frame.locator("[data-summary] details").all()) await unfold(details);
       const same = await change("EXAMC");
       assert.deepEqual([...new Set(same.map(([step]) => step))], ["busy", "checked"]);
@@ -4031,15 +4035,23 @@ test("browser: a listing changed in Settings leaves everything there where it wa
       const more = await change("EXAMC");
       assert.deepEqual([more.at(-1)[0], more.at(-1)[1] > failed.at(-1)[1] + 500], ["checked", true], JSON.stringify(more));
       await change("EXETF");
-      await h(() => { document.body.style.paddingBottom = ""; });
-    }, { height: 1400, anchored }));
+    }, { width, height: 1400, anchored, room: 1400 }));
   }
 });
 
 test("browser: an answer that empties the page's step still brings the check into view, and Refresh gives its focus to what it brings", { skip }, async () => {
   await reset();
+  // Both the account and the listings are asked once Wealthfolio can be read.
+  await h(() => window.harness.failNext("listAccounts"));
   await dropFiles(S01());
-  assert.equal(await settle(), "first-run");
+  await frame.locator("[data-page-step]").getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+  await confirmAll().waitFor();
+  await frame.waitForFunction(() => document.activeElement !== document.body);
+  assert.equal(await button("Create account").count(), 1);
+  await tab.keyboard.press("Tab");
+  // The next control is the account's, which is before the listings.
+  assert.equal(await frame.locator("[data-match-row]").first().evaluate((row) => Boolean(document.activeElement.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await h(() => document.activeElement.matches("button, input, select, textarea, a")), true);
   await confirmAll().click();
   await frame.waitForFunction(() => document.querySelectorAll('[data-match-row][data-state="saved"]').length === 3 && !document.querySelector("[data-writing]"));
   // The same files again: only the account is asked, once Wealthfolio can be read.
@@ -4053,16 +4065,14 @@ test("browser: an answer that empties the page's step still brings the check int
   // On what holds every question, so the next Tab is the first of them.
   assert.equal(await create.evaluate((element) => document.activeElement.contains(element)), true);
   await inShortWindow(async () => {
-    // Settings as long as it is with many listings from earlier imports, and the window just at the button.
-    await h(() => { document.body.style.paddingBottom = "600px"; });
+    // The window is just at the button.
     await create.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - 5));
     await create.press("Enter");
     await settleChecked();
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
     assert.ok(await inWindow(frame.locator("[data-import]")));
     assert.ok(await frame.locator("[data-page-step]").evaluate((element) => element.getBoundingClientRect().top >= 0), "from its start");
-    await h(() => { document.body.style.paddingBottom = ""; });
-  });
+  }, { room: 600 });
 });
 
 test("browser: a user who goes to Settings while the listings are confirmed isn't brought back for the check", { skip }, async () => {
@@ -4073,8 +4083,6 @@ test("browser: a user who goes to Settings while the listings are confirmed isn'
     await button("Create account").click();
     await button("Create account").waitFor({ state: "detached" });
     await confirmAll().waitFor();
-    // Settings as long as it is with many listings from earlier imports.
-    await h(() => { document.body.style.paddingBottom = "600px"; });
     // The last listing's write waits.
     await h((isin) => window.harness.holdCalls("storageSet", `isin:${isin}`, "last"), ISIN.ETF);
     await confirmAll().click();
@@ -4087,7 +4095,35 @@ test("browser: a user who goes to Settings while the listings are confirmed isn'
     await frame.locator("[data-writing]").waitFor({ state: "detached" });
     assert.equal(await inWindow(frame.locator("[data-verdict]")), false);
     assert.equal(await h(() => document.activeElement === document.body), true);
-    await h(() => { document.body.style.paddingBottom = ""; });
+  }, { room: 600 });
+});
+
+test("browser: a user who leaves Settings while the files are checked again stays where they went", { skip }, async () => {
+  await reset();
+  await check(S01(), "left Settings: first run");
+  const change = async (symbol) => {
+    await changeListing(ISIN.ETF);
+    const card = mappingRow(ISIN.ETF).locator("[data-listing-card]");
+    await card.getByRole("textbox").fill(symbol);
+    await card.getByRole("button", { name: "Search" }).click();
+    await card.getByRole("radio", { name: new RegExp(`\\b${symbol}\\b`) }).check();
+    await card.getByRole("button", { name: "Confirm this listing" }).click();
+  };
+  await inShortWindow(async () => {
+    // A check that fails, so the next result is much taller.
+    await h(() => window.harness.failNext("timezone"));
+    await change("EXAMC");
+    await frame.locator('[data-page-step="problem"]').waitFor();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    await h(() => window.harness.holdCalls("timezone"));
+    await change("EXETF");
+    await frame.locator('[data-page-step="busy"]').waitFor();
+    await frame.waitForFunction(() => window.harness.heldCalls() > 0);
+    await h(() => window.scrollTo(0, 0));
+    await h(() => window.harness.releaseCalls());
+    await settleChecked();
+    await frame.locator("[data-writing]").waitFor({ state: "detached" });
+    assert.equal(await h(() => window.scrollY), 0);
   });
 });
 
