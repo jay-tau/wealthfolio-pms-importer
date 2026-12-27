@@ -863,7 +863,7 @@ without uninstalling it to regain access.
   card of its own above it; so results that land one by one don't push the page about. Until then, Pick opens their
   results as Change does, and one that's open when they move stays in the list until it's closed. A line that leaves the list with the focus hands it to its card.
   While a line is being confirmed it shows the listing it's confirmed as. It's ticked once a read shows storage has that
-  listing, and stays in its place, ticked, while storage does. Sent but not read back, it says so.
+  listing, and stays in its place, ticked, while storage does; an asset another tab's import records on it meanwhile changes nothing. Sent but not read back, it says so.
 - Confirm all, the button after the list's last line, says how many it confirms. It captures the listed ISIN and listing
   pairs at the click, excluding open lines and
   cards with a manual search or pick or an existing mapping, and stops at the first invalidated
@@ -879,7 +879,7 @@ without uninstalling it to regain access.
   ("Confirming 12 of 31"), so nothing on the page moves with each reconciliation. The button that started it is Stop,
   and keeps the focus. Stop ends
   the batch after the listing being confirmed, which is still read back, then reconciled unless its
-  targeted read-back timed out. While that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
+  targeted read-back timed out. Stop is off until then; while that reconciliation runs, Stop now ends it, as Cancel does elsewhere;
   the read-back keeps its own 30-second deadline. A screen reader hears how many listings it starts with, and when it
   ends, how many it confirmed. With nothing left to confirm the button goes, and if it had the focus, the note with
   "Refresh" takes it while an answer is unsettled, or else the questions.

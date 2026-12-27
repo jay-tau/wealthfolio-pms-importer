@@ -2669,9 +2669,9 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   assert.deepEqual(await states(p), ["saved", "saving", "matched", "matched"]);
   await p.getByRole("button", { name: "Stop", exact: true }).click();
   await p.getByText("Stopping after this listing…").waitFor();
-  const stopNow = p.getByRole("button", { name: "Stop now" });
-  assert.equal(await stopNow.isDisabled(), true, "a write isn't cut short");
-  assert.equal(await stopNow.evaluate((element) => element === document.activeElement), true, "off, it still has the focus");
+  const stop = p.getByRole("button", { name: "Stop", exact: true });
+  assert.equal(await stop.isDisabled(), true, "a write isn't cut short, and \"Stop now\" isn't offered");
+  assert.equal(await stop.evaluate((element) => element === document.activeElement), true, "off, it still has the focus");
   await p.evaluate(() => window.releaseWrite());
   const rest = p.getByRole("button", { name: "Confirm all 2" });
   await rest.waitFor();
@@ -2690,6 +2690,34 @@ test("mounted: Stop ends confirm all after the listing being confirmed", { skip 
   await quiet();
   await p.close();
   assert.deepEqual(errors, []);
+});
+
+test("mounted: a listing another tab gives its asset once it's saved is confirmed all the same", { skip }, async () => {
+  // Before the confirmation has checked what it wrote, the batch stops there, as after a lost reply; from the page's own read-back on, it goes on.
+  for (const [reads, label, after] of [[0, "3 matched, 1 confirmed", ["saved", "matched", "matched", "matched"]], [2, "Confirmed 4 listings", ["saved", "saved", "saved", "saved"]]]) {
+    const { p, errors, quiet } = await page({ lines: "closed" });
+    await fourMatched(p);
+    await p.evaluate(([isin, reads]) => {
+      const { storage, hooks } = window.harness.host;
+      const key = "isin:" + isin;
+      let left = reads;
+      // An import in another tab records the asset.
+      hooks.push(({ name, phase, args }) => {
+        if (left < 0 || phase !== "after" || args[0] !== key || !(name === "storageSet" || (name === "storageGet" && storage.has(key)))) return;
+        if (left-- > 0) return;
+        storage.set("asset:6578616d706c65", isin);
+        storage.set(key, JSON.stringify({ ...JSON.parse(storage.get(key)), assetId: "example" }));
+      });
+    }, ["INE000W01016", reads]);
+    await p.getByRole("button", { name: "Confirm all 4" }).click();
+    await p.locator("[data-match-count]").getByText(label).waitFor();
+    await p.waitForFunction((said) => document.querySelector("[role=status].sr-only").textContent === said, reads ? "Confirmed 4 listings" : "Confirmed 1 listing");
+    assert.deepEqual([await states(p), await p.getByRole("alert").count()], [after, 0], label);
+    assert.match(await p.evaluate((isin) => window.harness.host.storage.get("isin:" + isin), "INE000W01016"), /"assetId":"example"/);
+    await quiet();
+    await p.close();
+    assert.deepEqual(errors, []);
+  }
 });
 
 test("mounted: Stop now ends confirm all while a read hangs", { skip }, async () => {

@@ -312,7 +312,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       if (refusal && !fresh.listingQuestions.some(({ isin }) => isin === refusal.isin)) {
         const saved = fresh.listings?.[refusal.isin];
         const approved = approvedListings.current.get(refusal.isin);
-        setListingRefusal(saved && approved && serializeListing(saved) === serializeListing(approved)
+        setListingRefusal(saved && approved && sameListing(saved, approved)
           ? undefined : { isin: refusal.isin, text: CONFIRM_REFUSED.changed });
       }
       reconciledListings.current = fresh.listings;
@@ -578,7 +578,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
           refusal = problemText(undefined);
         }
         else if (result.error) refusal = result.error;
-        else if (!result.listing || serializeListing(result.listing) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
+        else if (!result.listing || !sameListing(result.listing, confirmed)) refusal = CONFIRM_REFUSED.changed;
       } catch (error) {
         refusal = problemText(error);
       }
@@ -589,13 +589,13 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
       !currentQuestions.current.some((question) => question.isin === isin);
     if (resolvedDespiteRefusal) {
       const saved = reconciledListings.current?.[isin];
-      refusal = approved && saved && serializeListing(approved) === serializeListing(saved)
+      refusal = approved && saved && sameListing(saved, approved)
         ? undefined : CONFIRM_REFUSED.changed;
     }
     if (batch && confirmed && !refusal && refreshed !== "read-failed") {
       const saved = reconciledListings.current?.[isin];
       const reopened = currentQuestions.current.find((open) => open.isin === isin);
-      if (!saved || serializeListing(saved) !== serializeListing(confirmed)) refusal = CONFIRM_REFUSED.changed;
+      if (!saved || !sameListing(saved, confirmed)) refusal = CONFIRM_REFUSED.changed;
       else if (reopened) refusal = reopened.repairable
         ? "The listing's owner is missing. Repair the saved listing."
         : CONFIRM_REFUSED["listing-taken"];
@@ -888,7 +888,7 @@ function Session({ deps, statement, disabled, registerReload, onDone, onBusy, is
                 if (detail > 1) return;
                 if (batch) stopAll();
                 else confirmAll();
-              }}>{batch ? batch.stopping ? STOP_NOW : STOP : MATCHES.confirm(toMatch)}</Button>
+              }}>{batch ? batch.stopping && reading ? STOP_NOW : STOP : MATCHES.confirm(toMatch)}</Button>
           </MatchList>
         )}
       </div>}
