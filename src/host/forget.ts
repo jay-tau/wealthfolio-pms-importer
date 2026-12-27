@@ -53,7 +53,7 @@ import { accountLockKey } from "./lock.ts";
 import { isAddonRow, normaliseActivities } from "./normalise.ts";
 import type { HostPort } from "./port.ts";
 import { groupStarts } from "./probe.ts";
-import { readRecord, readRecordText, storageDelete, storageWrite, writeRecord } from "./storage.ts";
+import { type RecordRead, readRecord, readRecordText, storageDelete, storageWrite, writeRecord } from "./storage.ts";
 
 export type ForgetOutcome =
   | { kind: "forgotten" }
@@ -90,26 +90,20 @@ async function visibleActivities(host: HostPort, accountId: string): Promise<unk
   return (await visible(host, accountId)) ? rows : undefined;
 }
 
-export function forgetAccount(deps: HostDeps, accountId: string, { refuseBatch = false } = {}): Promise<ForgetOutcome> {
+/** `expected`: the record the caller approved, as it read it; any other stops it before anything is written. */
+export function forgetAccount(deps: HostDeps, accountId: string, { refuseBatch = false, expected }: { refuseBatch?: boolean; expected?: RecordRead } = {}): Promise<ForgetOutcome> {
   return deps.locks.run(accountLockKey(accountId), async () => {
     try {
-      return await forget(deps, accountId, refuseBatch);
+      return await forget(deps, accountId, refuseBatch, expected);
     } catch (e) {
       return { kind: "failed", error: asHostError(e, "forget") };
     }
   });
 }
 
-async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean): Promise<ForgetOutcome> {
-  const { host } = deps;
-  if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
-  const first = await readRecord(host, accountId, deps);
-  if (first.kind === "none") return { kind: "nothing" };
-  // The hold first: the activities that prove nothing is left are read only once an unsettled
-  // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
-  // hold assumes its writes are done by then, spec §7.2).
+/** How long an import into the account may still land, by its record: Forget waits for that first. */
+export function mayStillLand(deps: HostDeps, accountId: string, first: RecordRead): ForgetOutcome | undefined {
   const batch = first.kind === "ok" ? first.record.batch : undefined;
-  if (refuseBatch && batch) return { kind: "stopped", reason: "open-batch" };
   if (batch?.submittedAt !== undefined && batch.submissionId !== undefined && batch.settled !== true) {
     const wait = deps.holds.remaining(PendingHolds.key(accountId, batch.submissionId), batch.submittedAt, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait };
@@ -121,6 +115,21 @@ async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean): 
     const wait = deps.holds.remaining(PendingHolds.unreadableKey(accountId, first.text), Number.NEGATIVE_INFINITY, deps.clock);
     if (wait !== undefined) return { kind: "import-pending", waitMs: wait, unreadable: true };
   }
+  return undefined;
+}
+
+async function forget(deps: HostDeps, accountId: string, refuseBatch: boolean, expected: RecordRead | undefined): Promise<ForgetOutcome> {
+  const { host } = deps;
+  if (!validAccountId(accountId)) throw new HostError("account-malformed", { field: "id" });
+  const first = await readRecord(host, accountId, deps);
+  if (expected && JSON.stringify(first) !== JSON.stringify(expected)) return { kind: "stopped", reason: "record-changed" };
+  if (first.kind === "none") return { kind: "nothing" };
+  // The hold first: the activities that prove nothing is left are read only once an unsettled
+  // submission's hold has expired (a snapshot taken before that could miss rows still to land; the
+  // hold assumes its writes are done by then, spec §7.2).
+  if (refuseBatch && first.kind === "ok" && first.record.batch) return { kind: "stopped", reason: "open-batch" };
+  const pending = mayStillLand(deps, accountId, first);
+  if (pending) return pending;
   /**
    * The tab rule (spec §7.2), as one validation group right before each write or delete: what
    * Forget rests on shown again (the account listed, active and not archived before and after its

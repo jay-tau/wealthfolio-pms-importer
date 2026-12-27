@@ -34,4 +34,5 @@ export {
   floatDecimal, holdingsMatch, importDrop, importPayload,
 } from "./protocol.ts";
 export { type ForgetOutcome, type ReleaseOutcome, forgetAccount, releaseBatch } from "./forget.ts";
+export { type StartOverOutcome, type StartOverReview, type StartOverStop, reviewStartOver, startOver } from "./start-over.ts";
 export { type FirstRunState, type ListingQuestion, firstRunState } from "./first-run.ts";

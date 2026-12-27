@@ -26,7 +26,7 @@ import { type Listing, type Listings } from "../core/index.ts";
 import { isIsin } from "../wealthspectrum/csv.ts";
 import { type AccountList, listActivitiesOf, readAccounts, validAccountId } from "./accounts.ts";
 import { HostError, asHostError } from "./errors.ts";
-import { exchangeSymbol, rustTrim } from "./identity.ts";
+import { createdSymbol, exchangeSymbol, rustTrim } from "./identity.ts";
 import { utf8, validAssetId } from "./ids.ts";
 import type { KeyedQueue } from "./lock.ts";
 import { isAddonRow } from "./normalise.ts";
@@ -397,7 +397,7 @@ export function supportedKind(r: SearchResult): "share" | "fund" | undefined {
 /**
  * A search result's class, from the provider's quote type (supportedKind). A result for an existing
  * asset carries that asset's stored type instead (3.14.0 stores an ETF as EQUITY and drops the
- * provider's result for it), so it's unknown, and can be confirmed only explicitly.
+ * provider's result for it), so it's unknown.
  */
 export function resultClass(r: SearchResult): SecurityClass {
   if (isExistingResult(r)) return "unknown";
@@ -538,6 +538,19 @@ function belongsToAnotherIsin(table: ExchangeTable, isin: string, listing: Store
   return owner !== undefined && owner !== isin;
 }
 
+/** An existing asset the import would take, as far as the search says: an ID it accepts, of the listing's type, priced by the market, and not one Wealthfolio would respell. */
+const usableAsset = ({ listing, result }: ListingOption) => validAssetId(result.existingAssetId) && result.quoteMode === "MARKET" &&
+  listing !== undefined && result.quoteType === listing.instrumentType && createdSymbol(listing.symbol, listing.exchangeMic) === listing.symbol;
+
+/** An existing asset's own names: 3.14.0 gives its ticker or display code as the name of one that has none. */
+function ownName(result: SearchResult): SearchResult {
+  // Trimmed as Wealthfolio does, too: its trim takes characters JavaScript's leaves.
+  const plain = (s: string) => rustTrim(s).trim().toUpperCase();
+  const codes = [result.symbol, result.canonicalSymbol].map((s) => typeof s === "string" ? plain(s) : undefined);
+  const own = (name: SearchResult["shortName"]) => typeof name === "string" && codes.includes(plain(name)) ? undefined : name;
+  return { ...result, shortName: own(result.shortName), longName: own(result.longName) };
+}
+
 export async function rankResults(host: HostPort, isin: string, results: readonly SearchResult[], name = "", sourceTable?: ExchangeTable | null, saved?: StoredListing, active = () => true): Promise<ListingSuggestions> {
   if (!active()) return { options: [], searched: false };
   // Discovery passes null when it already tried to load the table for this search.
@@ -579,16 +592,22 @@ export async function rankResults(host: HostPort, isin: string, results: readonl
         return tidy(left) && tidy(right) && !sameIdentityField(field, left, right);
       }))));
   const match = matches[0];
-  const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && match.kind === "fits"
+  // A security Wealthfolio already has says nothing of its kind (resultClass). The exchange table gives
+  // this ticker to this ISIN alone, and the name agrees, so there it needn't: if it's the only one with
+  // that ticker, under a name of its own, and one an import can use.
+  const existing = exactTickers.filter(({ result }) => isExistingResult(result));
+  const verified = (o: ListingOption) => o.kind === "fits" || (o.kind === "unknown" && existing.length === 1 && existing[0] === o && usableAsset(o));
+  const sure = (o: ListingOption) => verified(o) && (o.kind === "fits" || nameMatches(ownName(o.result), normalized));
+  const pre = !conflict && matches.length === 1 && match?.blocked.length === 0 && sure(match)
     ? ordered.indexOf(match) : -1;
   const eligibleExact = exactTickers.filter((o) => o.blocked.length === 0);
   const manualReason: ListingSuggestions["manualReason"] = pre >= 0 || !ordered.some((o) => o.blocked.length === 0) ? undefined
     : !loaded ? "table-unavailable"
     : !nse && !bse ? "no-table-row"
     : eligibleExact.length === 0 ? "different-ticker"
-    : !eligibleExact.some((o) => o.kind === "fits") ? "unverified-kind"
+    : !eligibleExact.some(verified) ? "unverified-kind"
     : conflict ? "conflicting-results"
-    : matches.some((o) => o.blocked.length === 0 && o.kind === "fits") ? "several-matches"
+    : matches.some((o) => o.blocked.length === 0 && sure(o)) ? "several-matches"
     : "different-name";
   const tableDate = exchangeDates.get(table);
   return { options: ordered, ...(tableDate ? { tableDate } : {}), ...(!loaded ? { tableUnavailable: true, ...(damagedExchangeData.has(host) ? { tableDamaged: true } : {}) } : {}), ...(pre >= 0 ? { preselected: pre } : {}), ...(manualReason ? { manualReason } : {}), searched: true };
@@ -683,7 +702,7 @@ const identity = (v: unknown): v is string => tidy(v);
 
 const unreadableAccounts = (list: AccountList) => [...list.unusableIds].some(validAccountId);
 
-function accountsChanged(before: readonly HostAccount[], scanned: ReadonlySet<string>, after: AccountList): boolean {
+export function accountsChanged(before: readonly HostAccount[], scanned: ReadonlySet<string>, after: AccountList): boolean {
   const listed = new Set(before.map((account) => account.id));
   return unreadableAccounts(after) || before.length !== after.accounts.length
     || after.accounts.some(({ id, isArchived }) => !listed.has(id) || (scanned.has(id) ? isArchived : !isArchived));

@@ -393,6 +393,36 @@ const harness = {
   setAccountArchived(accountId: string, archived: boolean) {
     host.accounts.find(({ id }) => id === accountId)!.isArchived = archived;
   },
+  enrichAssets: () => host.enrichAssets(),
+  /** Once every mapping is gone, the nth index read from now fails. */
+  failIndexReadOnceCleared(nth: number) {
+    let reads = 0;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name !== "storageGet" || phase !== "before" || args[0] !== INDEX_KEY || [...host.storage.keys()].some((key) => key.startsWith("isin:"))) return;
+      if (++reads === nth) throw new Error("unreachable");
+    });
+  },
+  /** Another tab confirms a listing. */
+  confirmElsewhere(isin: string, symbol: string) {
+    const index = JSON.parse(host.storage.get(INDEX_KEY) ?? "[]") as string[];
+    host.storage.set(INDEX_KEY, JSON.stringify([...new Set([...index, isin])].sort()));
+    host.storage.set(listingOwnerKey("XNSE", symbol), isin);
+    host.storage.set(listingKey(isin), serializeListing({ symbol, exchangeMic: "XNSE", quoteCcy: "INR", instrumentType: "EQUITY" }));
+  },
+  /** The nth mapping deleted from now isn't: the call fails first. */
+  failNthDelete(nth: number) {
+    let n = 0;
+    host.hooks.push(({ name, phase, args }) => {
+      if (name === "storageDelete" && phase === "before" && String(args[0]).startsWith("isin:") && ++n === nth) throw new Error("unreachable");
+    });
+  },
+  /** A mapping in a form the add-on never writes. */
+  breakListing: (isin: string) => void host.storage.set(listingKey(isin), "{}"),
+  /** The user deletes an account in Wealthfolio, and everything in it. */
+  deleteAccount(accountId: string) {
+    host.accounts = host.accounts.filter((account) => account.id !== accountId);
+    host.rows = host.rows.filter((row) => row.accountId !== accountId);
+  },
   deleteImportedRows(accountId: string, count?: number) {
     const ids = new Set(host.addonRows(accountId).slice(0, count ?? Infinity).map(({ id }) => id));
     host.rows = host.rows.filter(({ id }) => !ids.has(id));

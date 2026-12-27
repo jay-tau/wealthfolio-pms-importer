@@ -690,6 +690,11 @@ export class FakeHost implements HostPort {
     return (await import("./exchange-listings.json", { with: { type: "json" } })).default;
   }
 
+  /** Wealthfolio fills in a new asset's name from the provider's profile a while after an import makes it. */
+  enrichAssets(): void {
+    for (const asset of this.assets) asset.name ??= this.tickers.find(({ result }) => result.canonicalSymbol === asset.symbol && result.canonicalExchangeMic === asset.exchangeMic)?.result.longName ?? undefined;
+  }
+
   searchTicker(query: string): Promise<SearchResult[]> {
     return this.around("searchTicker", [query], () => {
       // 3.14.0's search_symbol_with_currency (quotes/service.rs): existing assets first, from up to

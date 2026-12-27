@@ -6,10 +6,10 @@
 // names. The view excludes statement figures, ISINs, client codes and file names (spec §10).
 
 import { type CheckId, type CheckStatus, type Finding, day } from "../../core/index.ts";
-import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, PendingHolds, blockerText } from "../../host/index.ts";
+import { type Blocker, type ChangeBlock, type ConfirmResult, type Evaluation, type ForgetOutcome, type HostDeps, type ReleaseOutcome, type StartOverOutcome, PendingHolds, blockerText } from "../../host/index.ts";
 import { CONFIRM_REFUSED } from "../first-run/texts.ts";
 import { type Drop, REPORT_NAMES, type ReportKind } from "../../wealthspectrum/index.ts";
-import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, RELEASE_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
+import { CHECK_HINTS, FINDING_HINTS, FORGET_OUTCOMES, RELEASE_OUTCOMES, START_OVER_OUTCOMES, STATUS_LABELS, TEXT, plural } from "./texts.ts";
 
 export { day } from "../../core/index.ts";
 
@@ -245,6 +245,16 @@ export function forgetText(o: ForgetOutcome): string {
     case "import-pending": return FORGET_OUTCOMES.pending(duration(o.waitMs));
     case "stopped": return FORGET_OUTCOMES.stopped;
     case "failed": return `${o.error.message} ${o.recordState === "gone" ? FORGET_OUTCOMES.forgotten : FORGET_OUTCOMES.failed}`;
+  }
+}
+
+/** What Start over's outcome says (spec §7.3). */
+export function startOverText(o: StartOverOutcome): string {
+  switch (o.kind) {
+    case "done": return START_OVER_OUTCOMES.done;
+    case "stopped": return START_OVER_OUTCOMES.stopped[o.reason];
+    case "account": return START_OVER_OUTCOMES.account(o.name, forgetText(o.outcome));
+    case "failed": return `${o.error.message} ${START_OVER_OUTCOMES.again}`;
   }
 }
 
