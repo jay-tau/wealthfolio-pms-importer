@@ -3,6 +3,7 @@
 // add-on ships no stylesheet, and it's skipped where the system asks for less motion.
 
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { reducedMotion } from "../reduced-motion.ts";
 
 const FOLD_MS = 200;
 
@@ -30,7 +31,7 @@ export function Fold({ show, live, onFolded, children }: {
       setThere(false);
       folded.current?.();
     };
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (reducedMotion()) {
       gone();
       return;
     }
