@@ -159,7 +159,7 @@ function expectedRows(acts: Act[], table: Record<string, TradeRow>, securities: 
       assert.ok(a.record && a.amount);
       return {
         role: "deposit", localDate: a.date, order: a.order, instant, tuple: a.record, cash: a.amount, cashDate: a.date,
-        row: { ...common, activityType: "DEPOSIT", symbol: "", amount: a.amount, description: a.date === firstDeposit ? "Initial inflow" : "Inflow", comment: "WealthSpectrum import", sourceRecordId: "ws1:" + sha(JSON.stringify(a.record)) },
+        row: { ...common, activityType: "DEPOSIT", symbol: "", amount: a.amount, description: a.date === firstDeposit ? "Initial inflow" : "Cash deposit", comment: "WealthSpectrum import", sourceRecordId: "ws1:" + sha(JSON.stringify(a.record)) },
       };
     }
     if (a.sttOf) {

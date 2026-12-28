@@ -371,7 +371,7 @@ test("protocol: legacy rounding and deposit titles stay stored and do not change
   // on 3.13 and upgraded, 3.14.0's migration copied the comment into the description.
   const LEGACY = [
     ["Cash rounding", null, "Rounding"], ["Cash rounding", "Rounding", "Rounding"],
-    ["Initial inflow", null, "WealthSpectrum import"], ["Inflow", "WealthSpectrum import", "WealthSpectrum import"],
+    ["Initial inflow", null, "WealthSpectrum import"], ["Cash deposit", "WealthSpectrum import", "WealthSpectrum import"],
   ] as const;
   for (const [title, ...legacy] of LEGACY) {
     const { w, accountId } = await after()();
@@ -388,7 +388,7 @@ test("protocol: legacy rounding and deposit titles stay stored and do not change
   }
 });
 
-test("protocol: a later drop's deposit is titled Inflow because an earlier one is stored", async () => {
+test("protocol: a later drop's deposit is titled Cash deposit because an earlier one is stored", async () => {
   const titles = async (setup: Setup) => {
     const { w, accountId } = await setup();
     // Scenario 2's files with a deposit added on their first day. (Its Balances no longer add up, so
@@ -398,7 +398,7 @@ test("protocol: a later drop's deposit is titled Inflow because an earlier one i
     const screen = await evaluateDrop(w.deps, accountId, { ...s2, ledger: [{ ...row, tranDate: "2026-11-19", setDate: "2026-11-19" }, ...s2.ledger] });
     return screen.analysis?.plan.filter((p) => p.role === "deposit").map((p) => [p.localDate, p.row.description]);
   };
-  assert.deepEqual(await titles(after()), [["2026-11-19", "Inflow"]]);
+  assert.deepEqual(await titles(after()), [["2026-11-19", "Cash deposit"]]);
   assert.deepEqual(await titles(inception), [["2026-11-19", "Initial inflow"]]);
 });
 

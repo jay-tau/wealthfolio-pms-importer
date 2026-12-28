@@ -126,7 +126,7 @@ const expectedPlanView = (d: Drop, stored: Fake["activities"]) => {
     if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
     return {
       date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), rowDate: `${a.date}T09:00:${String(a.order).padStart(2, "0")}+05:30`, type: a.type, subtype: a.subtype, isExternal: a.isExternal,
-      amount, comment, description: a.rounding !== undefined ? roundingTitle(d, a.date) : a.type === "DEPOSIT" ? (a.date === firstDeposit ? "Initial inflow" : "Inflow") : undefined, recordId: id(a), status: a.status!,
+      amount, comment, description: a.rounding !== undefined ? roundingTitle(d, a.date) : a.type === "DEPOSIT" ? (a.date === firstDeposit ? "Initial inflow" : "Cash deposit") : undefined, recordId: id(a), status: a.status!,
     };
   });
 };

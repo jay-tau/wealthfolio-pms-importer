@@ -126,9 +126,12 @@ export interface BuildResult {
 }
 
 const COMMENT = "WealthSpectrum import";
-/** Deposits' titles: the account's first (each one on its date, if several), and any later one. */
+/**
+ * Deposits' titles: the account's first (each one on its date, if several) as the PMS's portal names
+ * it, and any later one as the Bank Book does: what the portal calls those hasn't been seen.
+ */
 const INITIAL_INFLOW = "Initial inflow";
-const LATER_INFLOW = "Inflow";
+const LATER_DEPOSIT = "Cash deposit";
 const at = (report: "transactionStatement" | "bankBook", s: Source) => ({ file: s.file, report, record: s.record, line: s.line });
 
 /** Unit Price + Brkg. for a buy, − for a sale (spec §3.2). */
@@ -246,7 +249,7 @@ export function build(
       role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
       row: {
         activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR",
-        description: d.row.setDate === firstDeposit ? INITIAL_INFLOW : LATER_INFLOW, comment: COMMENT, isDraft: false, isValid: true,
+        description: d.row.setDate === firstDeposit ? INITIAL_INFLOW : LATER_DEPOSIT, comment: COMMENT, isDraft: false, isValid: true,
       },
     });
   }

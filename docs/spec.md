@@ -296,8 +296,9 @@ can't stand in for a missing or wrong row.
 | anything else | blocks the import (§9) | — |
 
 A deposit's description (Wealthfolio's activity list title, §3.4) is `Initial inflow` when its set
-date is that of the account's first deposit, among the drop's and the stored ones, and `Inflow` when
-it's later; its comment `WealthSpectrum import` stays in its notes. The Opening Balance doesn't
+date is that of the account's first deposit, among the drop's and the stored ones, and `Cash
+deposit` when it's later, the Bank Book's own label (what the PMS's portal calls a later one hasn't
+been seen); its comment `WealthSpectrum import` stays in its notes. The Opening Balance doesn't
 decide it: a later period can open at 0.00 with the first deposit still to come. Deposits imported
 by 0.4.4 or earlier keep that comment as their title: they have no description or, imported on 3.13
 and upgraded, a copy of the comment (§3.4). As with roundings, a stored title is never compared or
@@ -420,7 +421,7 @@ check screen says "Matches the statement up to <to>".
 | `isExternal` | — | — | — | false on CREDIT only |
 | `currency` | INR | INR | INR | INR |
 | `date` | §3.7 | §3.7 | §3.7 | §3.7 |
-| `description` | — | — | "Initial inflow" or "Inflow" (§3.5) | "Cash rounding", or with its trades (§3.4) |
+| `description` | — | — | "Initial inflow" or "Cash deposit" (§3.5) | "Cash rounding", or with its trades (§3.4) |
 | `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | `+₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (CREDIT), `−₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (FEE); §3.4 |
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
