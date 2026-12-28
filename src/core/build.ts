@@ -12,6 +12,7 @@
 import type { Decimal } from "../wealthspectrum/decimal.ts";
 import type { LedgerRow, LocalDate, Source, Statement, Trade } from "../wealthspectrum/types.ts";
 import { type BuildProblem, buildProblem } from "./problems.ts";
+import type { StoredActivity } from "./stored.ts";
 import { type DepositTuple, type RecordTuple, type SttTuple, type TradeTuple, nameHash, occurrenceCounter, recordId, tupleDecimal } from "./record-id.ts";
 import { type ActivityTime, MAX_ORDER, effectiveTimezone, inDateRange, isKnownTimezone, wallTime } from "./time.ts";
 
@@ -57,7 +58,7 @@ export interface ActivityRow {
   date: string;
   /** Rounding CREDITs only: an internal flow (spec §3.4). */
   isExternal?: false;
-  /** Rounding only: Wealthfolio's activity list title. */
+  /** Deposits and roundings only: Wealthfolio's activity list title. */
   description?: string;
   comment: string;
   metadata?: TradeMetadata;
@@ -124,6 +125,9 @@ export interface BuildResult {
 }
 
 const COMMENT = "WealthSpectrum import";
+/** Deposits' titles: the account's first (each one on its date, if several), and any later one. */
+const INITIAL_INFLOW = "Initial inflow";
+const ADDITIONAL_INFLOW = "Additional inflow";
 const at = (report: "transactionStatement" | "bankBook", s: Source) => ({ file: s.file, report, record: s.record, line: s.line });
 
 /** Unit Price + Brkg. for a buy, − for a sale (spec §3.2). */
@@ -179,8 +183,13 @@ function orderAmbiguities(trades: readonly Trade[], isinOf: (t: Trade) => string
   return out;
 }
 
-/** Builds a drop's BUY, SELL, STT FEE and DEPOSIT activities. */
-export function build(statement: Statement, listings: Listings, pinnedTimezone: string | undefined): BuildResult {
+/**
+ * Builds a drop's BUY, SELL, STT FEE and DEPOSIT activities. `stored` is what earlier drops imported:
+ * its deposits say whether one of this drop's is the account's first.
+ */
+export function build(
+  statement: Statement, listings: Listings, pinnedTimezone: string | undefined, stored: readonly Pick<StoredActivity, "activityType" | "localDate">[] = [],
+): BuildResult {
   const timezone = effectiveTimezone(pinnedTimezone);
   const problems: BuildProblem[] = [];
   const empty = (): BuildResult => ({ activities: [], trades: [], dayCounts: {}, timezone, problems });
@@ -228,11 +237,16 @@ export function build(statement: Statement, listings: Listings, pinnedTimezone: 
     if (day) day.push(p);
     else byDate.set(p.localDate, [p]);
   };
+  const depositDates = [...deposits.map((d) => d.row.setDate), ...stored.filter((a) => a.activityType === "DEPOSIT").map((a) => a.localDate)];
+  const firstDeposit = depositDates.reduce((m, d) => (d < m ? d : m), depositDates[0]);
   const depositOrder = [...deposits].sort((a, b) => a.row.depWith.cmp(b.row.depWith) || a.tuple[3] - b.tuple[3]);
   for (const d of depositOrder) {
     push({
       role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
-      row: { activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR", comment: COMMENT, isDraft: false, isValid: true },
+      row: {
+        activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR",
+        description: d.row.setDate === firstDeposit ? INITIAL_INFLOW : ADDITIONAL_INFLOW, comment: COMMENT, isDraft: false, isValid: true,
+      },
     });
   }
   const tradeOrder = builtTrades

@@ -366,13 +366,17 @@ test("protocol: step 1 compares exactly with the screen, and admits only an impo
   assert.equal(w.host.snapshot().length > 0, true);
 });
 
-test("protocol: legacy rounding labels stay stored and do not change the evaluation or get re-sent", async () => {
-  // As 0.3.0 left them: imported on 3.14.0, no description; imported on 3.13 and upgraded, 3.14.0's
-  // migration copied the comment into the description.
-  for (const legacy of [[null, "Rounding"], ["Rounding", "Rounding"]] as const) {
+test("protocol: legacy rounding and deposit titles stay stored and do not change the evaluation or get re-sent", async () => {
+  // Roundings as 0.3.0 left them, deposits as 0.4.4 did: imported on 3.14.0, no description; imported
+  // on 3.13 and upgraded, 3.14.0's migration copied the comment into the description.
+  const LEGACY = [
+    ["Cash rounding", null, "Rounding"], ["Cash rounding", "Rounding", "Rounding"],
+    ["Initial inflow", null, "WealthSpectrum import"], ["Additional inflow", "WealthSpectrum import", "WealthSpectrum import"],
+  ] as const;
+  for (const [title, ...legacy] of LEGACY) {
     const { w, accountId } = await after()();
     const before = await evaluateDrop(w.deps, accountId, st(S01));
-    const old = w.host.addonRows(accountId).find((r) => r.description === "Cash rounding")!;
+    const old = w.host.addonRows(accountId).find((r) => r.description === title)!;
     [old.description, old.comment] = legacy;
     const screen = await evaluateDrop(w.deps, accountId, st(S01));
     assert.equal(screen.digest, before.digest, String(legacy));
@@ -382,6 +386,20 @@ test("protocol: legacy rounding labels stay stored and do not change the evaluat
     assert.ok(outcome.kind === "imported" && outcome.sent === 0);
     assert.deepEqual([old.description, old.comment], legacy);
   }
+});
+
+test("protocol: a later drop's deposit is titled Additional inflow because an earlier one is stored", async () => {
+  const titles = async (setup: Setup) => {
+    const { w, accountId } = await setup();
+    // Scenario 2's files with a deposit added on their first day. (Its Balances no longer add up, so
+    // the drop isn't importable; the plan is built all the same.)
+    const s2 = st(S02);
+    const row = st(S01).ledger.find((r) => r.kind === "Cash Deposits")!;
+    const screen = await evaluateDrop(w.deps, accountId, { ...s2, ledger: [{ ...row, tranDate: "2026-11-19", setDate: "2026-11-19" }, ...s2.ledger] });
+    return screen.analysis?.plan.filter((p) => p.role === "deposit").map((p) => [p.localDate, p.row.description]);
+  };
+  assert.deepEqual(await titles(after()), [["2026-11-19", "Additional inflow"]]);
+  assert.deepEqual(await titles(inception), [["2026-11-19", "Initial inflow"]]);
 });
 
 test("protocol: the lock: two imports of one screen run one after the other, the second finds the first's work; Forget waits", async () => {

@@ -324,7 +324,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
   // build refuses sends nothing, so nothing waits).
   const batch = coreRecord?.batch;
 
-  let built = build(statement, toCoreListings(listings), pinned);
+  let built = build(statement, toCoreListings(listings), pinned, stored.activities);
   const unimportedIsins: string[] = [];
   let analysis: DropAnalysis | undefined;
   let report: CheckReport;
@@ -377,7 +377,7 @@ export async function evaluateDrop(deps: Pick<HostDeps, "host" | "clock" | "hold
         recovered[isin] = { ...known[isin], assetId: candidate };
       }
     }
-    if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned);
+    if (Object.keys(recovered).some((isin) => recovered[isin].assetId !== known[isin].assetId)) built = build(statement, recovered, pinned, stored.activities);
     // analyseDrop, then checkDrop: the drop's long work, in the analysis worker when the page gives
     // one (deps.compute), so the page stays responsive; with nothing read or awaited from the host
     // between them.

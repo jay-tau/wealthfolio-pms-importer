@@ -19,11 +19,12 @@ const LISTINGS: Listings = Object.fromEntries(SECURITIES.map((s) => [s.isin, {
 const D = (s: string) => Decimal.parse(s);
 const TZ = "Asia/Kolkata";
 
-function built(p: Period, tz: string | undefined = TZ): BuildResult {
+/** `earlier`: the activities the drops before this one built, as stored. */
+function built(p: Period, tz: string | undefined = TZ, earlier: readonly BuiltActivity[] = []): BuildResult {
   const files = render(p);
   const d = readDrop(Object.values(files));
   assert.deepEqual(d.problems, []);
-  const r = build(d.statement!, LISTINGS, tz);
+  const r = build(d.statement!, LISTINGS, tz, earlier.map((a) => ({ activityType: a.row.activityType, localDate: a.localDate })));
   assert.deepEqual(r.problems, []);
   return r;
 }
@@ -149,7 +150,7 @@ test("record IDs are unique in a drop, and a day in two overlapping drops gets t
     // The second drop overlaps [c, b]; a sale pending at b in the first drop may be settled in it, so
     // the same trade sits in different Transaction Statement sections.
     const first = built(slice(h, h.days[a], h.days[b])).activities;
-    const second = built(slice(h, h.days[c], h.days[e])).activities;
+    const second = built(slice(h, h.days[c], h.days[e]), TZ, first).activities;
     for (const xs of [first, second]) {
       const ids = xs.map((x) => x.row.sourceRecordId);
       assert.equal(new Set(ids).size, ids.length, "unique record IDs");
@@ -173,8 +174,8 @@ test("a history cut into consecutive drops (from the inception, Saturday after a
       const drops = consecutive(h, starts);
       saturdays += drops.filter((p) => new Date(`${p.from}T00:00:00Z`).getUTCDay() === 6).length;
       // Each activity belongs to the one drop covering its date: the drops' activities, in order, are
-      // exactly the whole history's, with the same record IDs, orders and times.
-      const pieces = drops.flatMap((p) => built(p).activities.map(comparable));
+      // exactly the whole history's, with the same record IDs, orders, times and titles.
+      const pieces = drops.reduce<BuiltActivity[]>((earlier, p) => [...earlier, ...built(p, TZ, earlier).activities], []).map(comparable);
       const whole = built(slice(h, h.inception, h.days[h.days.length - 1])).activities.map(comparable);
       assert.deepEqual(pieces, whole);
     },

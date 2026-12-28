@@ -116,6 +116,7 @@ const roundingTitle = (d: Drop, date: string) => {
 };
 const expectedPlanView = (d: Drop) => {
   const id = idsOf(d);
+  const firstDeposit = d.acts.filter((a) => a.type === "DEPOSIT").map((a) => a.date).sort()[0];
   return d.acts.map((a) => {
     const amount = a.rounding !== undefined ? D(a.rounding).abs().toString() : a.sttOf ? d.table[a.sttOf].stt : a.trade ? d.table[a.trade].amount : a.amount!;
     const comment = a.rounding !== undefined
@@ -124,7 +125,7 @@ const expectedPlanView = (d: Drop) => {
     if (a.amount !== undefined) assert.equal(a.amount, amount, `${a.date} ${a.order}: amount`);
     return {
       date: a.date, order: a.order, instant: kolkataInstant(a.date, a.order), rowDate: `${a.date}T09:00:${String(a.order).padStart(2, "0")}+05:30`, type: a.type, subtype: a.subtype, isExternal: a.isExternal,
-      amount, comment, description: a.rounding !== undefined ? roundingTitle(d, a.date) : undefined, recordId: id(a), status: a.status!,
+      amount, comment, description: a.rounding !== undefined ? roundingTitle(d, a.date) : a.type === "DEPOSIT" ? (a.date === firstDeposit ? "Initial inflow" : "Additional inflow") : undefined, recordId: id(a), status: a.status!,
     };
   });
 };

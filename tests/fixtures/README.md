@@ -65,7 +65,8 @@ Conventions in `expected.json`:
   `{ "type": "CREDIT", "subtype": "REFUND", "isExternal": false, "rounding": "0.0081" }`, title
   `Cash rounding`, notes `−₹0.0011 · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>`
   or `+₹0.0081 · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>`, tuple `["rounding", date]`.
-- A deposit's tuple is `["deposit", setDate, amount, n]`.
+- A deposit is titled `Initial inflow` on the date of the account's first, `Additional inflow` after it.
+  Its tuple is `["deposit", setDate, amount, n]`.
 - `status` is `new` (sent to `import`) or `already-imported` (matched by record ID, not sent).
 - `checks` has `pass`, `fail` (with `why`), `not-applicable` (nothing to check) or `not-evaluated`
   (a refusal earlier in the order stops it, it needs every ledger row paired first, or it depends

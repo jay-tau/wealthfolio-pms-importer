@@ -151,6 +151,7 @@ function expectedRows(acts: Act[], table: Record<string, TradeRow>, securities: 
     }
     return tuple;
   };
+  const firstDeposit = acts.filter((a) => a.type === "DEPOSIT").map((a) => a.date).sort()[0];
   return acts.filter((a) => a.rounding === undefined).map((a) => {
     const { date, instant } = times(a.date, a.order);
     const common = { fee: "0", tax: "0", currency: "INR", date, isDraft: false, isValid: true };
@@ -158,7 +159,7 @@ function expectedRows(acts: Act[], table: Record<string, TradeRow>, securities: 
       assert.ok(a.record && a.amount);
       return {
         role: "deposit", localDate: a.date, order: a.order, instant, tuple: a.record, cash: a.amount, cashDate: a.date,
-        row: { ...common, activityType: "DEPOSIT", symbol: "", amount: a.amount, comment: "WealthSpectrum import", sourceRecordId: "ws1:" + sha(JSON.stringify(a.record)) },
+        row: { ...common, activityType: "DEPOSIT", symbol: "", amount: a.amount, description: a.date === firstDeposit ? "Initial inflow" : "Additional inflow", comment: "WealthSpectrum import", sourceRecordId: "ws1:" + sha(JSON.stringify(a.record)) },
       };
     }
     if (a.sttOf) {
