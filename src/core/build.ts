@@ -128,7 +128,7 @@ export interface BuildResult {
 const COMMENT = "WealthSpectrum import";
 /**
  * Deposits' titles: the account's first (each one on its date, if several) as the PMS's portal names
- * it, and any later one as the Bank Book does: what the portal calls those hasn't been seen.
+ * it, and any later one as the Bank Book does: what the portal calls those hasn't been seen (issue #49).
  */
 const INITIAL_INFLOW = "Initial inflow";
 const LATER_DEPOSIT = "Cash deposit";

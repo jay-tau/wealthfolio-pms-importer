@@ -1959,6 +1959,7 @@ personal text). Not yet seen in a real file, so not supported:
 - Corporate actions, interest, mutual funds, bonds, short positions, non-INR.
 
 Each is added only with a real export, a made-up fixture in the same layout, and a spec update.
+Issue #49 lists what's still to confirm.
 
 ## 10. Privacy
 

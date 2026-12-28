@@ -199,7 +199,7 @@ Total,,,Closing Balance,"5,000.00",0.00,"5,000.00","5,000.00",0.00,"5,000.00"
 
 Empty reports (a period with no trades or no open lots), and any row kind
 not listed above. The parser refuses them
-until a real export shows their shape.
+until a real export shows their shape. Issue #49 lists what's still to confirm.
 
 ## Limits
 
