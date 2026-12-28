@@ -67,7 +67,7 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   only typed data. `evaluateDrop` makes its reads in the frame, hands the worker the statement,
   the built activities, the stored state, the listings, the salt, the zone and the account's facts,
   and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
-  limit and the evaluation's canonical text stay in the frame (each linear in the drop and the stored activities). Each job
+  limit and the evaluation's canonical text stay in the frame (each a few passes or sorts over the drop and the stored activities). Each job
   runs in a worker of its own, started for it and ended when it settles. Cancel
   ends the job's worker wherever its work is, and the job's result is never used. Values cross by
   structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
