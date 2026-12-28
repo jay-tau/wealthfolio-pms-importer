@@ -114,9 +114,10 @@ const roundingTitle = (d: Drop, date: string) => {
   assert.ok(ALONE[date], `${date}: a rounding alone, for what?`);
   return `Cash rounding · ${ALONE[date]}`;
 };
-const expectedPlanView = (d: Drop) => {
+/** `stored`: what the fake held when the drop was analysed; its deposits say whether one here is the first. */
+const expectedPlanView = (d: Drop, stored: Fake["activities"]) => {
   const id = idsOf(d);
-  const firstDeposit = d.acts.filter((a) => a.type === "DEPOSIT").map((a) => a.date).sort()[0];
+  const firstDeposit = [...d.acts.filter((a) => a.type === "DEPOSIT").map((a) => a.date), ...stored.filter((a) => a.activityType === "DEPOSIT").map((a) => a.localDate)].sort()[0];
   return d.acts.map((a) => {
     const amount = a.rounding !== undefined ? D(a.rounding).abs().toString() : a.sttOf ? d.table[a.sttOf].stt : a.trade ? d.table[a.trade].amount : a.amount!;
     const comment = a.rounding !== undefined
@@ -143,7 +144,7 @@ const storedRows = (d: Drop, filter: (x: Act) => boolean) => {
 function cleanDrop(f: Fake, d: Drop, timezoneNow = TZ): DropAnalysis {
   const { analysis } = analyse(f, statementOf(d.files), LISTINGS, timezoneNow);
   assert.deepEqual(analysis.refusals, [], `${d.name}: no refusal`);
-  assert.deepEqual(planView(analysis), expectedPlanView(d), `${d.name}: plan`);
+  assert.deepEqual(planView(analysis), expectedPlanView(d, f.activities), `${d.name}: plan`);
   importInto(f, analysis, storedRows(d, (x) => x.status === "new"));
   return analysis;
 }
@@ -397,7 +398,7 @@ test("s10 a, c: an interrupted first import recovers with the same drop; another
   assert.deepEqual(a.refusals, []);
   assert.equal(a.batch.kind, "recovery");
   assert.equal(a.planHash, first.planHash);
-  assert.deepEqual(planView(a), expectedPlanView(recovery));
+  assert.deepEqual(planView(a), expectedPlanView(recovery, f.activities));
   assert.equal(a.overlap.afterTo.length, 10);
   assert.deepEqual(a.overlap.afterToUnexplained, []);
   assert.deepEqual(f, before);
@@ -419,7 +420,7 @@ test("s10 b: every row stored, two uncommitted keys (one wrong): nothing is sent
   assert.deepEqual(a.refusals, [], "uncommitted keys are ignored");
   assert.equal(a.interval!.start.kind, "inception");
   assert.deepEqual(a.interval!.storedDiffers, []);
-  assert.deepEqual(planView(a), expectedPlanView(all));
+  assert.deepEqual(planView(a), expectedPlanView(all, f.activities));
   importInto(f, a, []);
   checkStep(f, a, "s10 b", stepOf("s10-interrupted", "b"));
 });

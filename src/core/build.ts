@@ -1,7 +1,8 @@
 // Build (spec §3.2, §3.3, §3.5, §3.7, §4.1, §4.3): the non-rounding activities of a drop.
 //
-// Pure: no UI, no host calls. Input is the parsed Statement, the confirmed listing of each ISIN and
-// the pinned timezone. Output is every BUY, SELL, STT FEE and DEPOSIT with its fields as decimal
+// Pure: no UI, no host calls. Input is the parsed Statement, the confirmed listing of each ISIN, the
+// pinned timezone and the stored activities (read only to tell the account's first deposits from
+// later ones, §3.5). Output is every BUY, SELL, STT FEE and DEPOSIT with its fields as decimal
 // strings, its record ID and time, plus what the later steps need: each activity's exact signed cash
 // and the date it reaches the ledger, each trade's pending information, and how many activities each
 // day already has (rounding comes last on its day, spec §3.7).
