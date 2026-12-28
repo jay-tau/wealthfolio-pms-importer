@@ -67,7 +67,7 @@ CSV files ─▶ detect + parse (WealthSpectrum) ─▶ Statement
   only typed data. `evaluateDrop` makes its reads in the frame, hands the worker the statement,
   the built activities, the stored state, the listings, the salt, the zone and the account's facts,
   and gets the analysis and the report back; `build`, the asset and blocker reads, the holdings
-  limit and the evaluation's canonical text stay in the frame (each linear in the drop). Each job
+  limit and the evaluation's canonical text stay in the frame (each a few passes or sorts over the drop and the stored activities). Each job
   runs in a worker of its own, started for it and ended when it settles. Cancel
   ends the job's worker wherever its work is, and the job's result is never used. Values cross by
   structured clone, Decimals and Fractions given their prototypes back on arrival, so a worker's
@@ -295,6 +295,15 @@ can't stand in for a missing or wrong row.
 | Opening Balance | none; checked (C5). Not a detail row: by itself it creates neither a rounding nor an interval key. A date that also has detail rows is a ledger date because of those rows, and §3.4 applies to it as to any other ledger date | — |
 | anything else | blocks the import (§9) | — |
 
+A deposit's description (Wealthfolio's activity list title, §3.4) is `Initial inflow` when its set
+date is that of the account's first deposit, among the drop's and the stored ones, and `Cash
+deposit` when it's later, after the Bank Book's label, `Cash Deposits` (what the PMS's portal calls
+a later one hasn't been seen); its comment `WealthSpectrum import` stays in its notes. The Opening
+Balance doesn't decide it: a later period can open at 0.00 with the first deposit still to come.
+Deposits imported by 0.4.4 or earlier keep that comment as their title: they have no description or,
+imported on 3.13 and upgraded, a copy of the comment (§3.4). As with roundings, a stored title is
+never compared or changed.
+
 ### 3.6 Pending trades and settlement matching
 
 The legs a drop's Bank Book must contain are those of:
@@ -412,7 +421,7 @@ check screen says "Matches the statement up to <to>".
 | `isExternal` | — | — | — | false on CREDIT only |
 | `currency` | INR | INR | INR | INR |
 | `date` | §3.7 | §3.7 | §3.7 | §3.7 |
-| `description` | — | — | — | "Cash rounding", or with its trades (§3.4) |
+| `description` | — | — | "Initial inflow" or "Cash deposit" (§3.5) | "Cash rounding", or with its trades (§3.4) |
 | `comment` | "WealthSpectrum import" | "STT" | "WealthSpectrum import" | `+₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (CREDIT), `−₹<amount> · brings cash to the PMS Bank Book balance for <DD/MM/YYYY>` (FEE); §3.4 |
 | add-on metadata | `{ settlementDate, stt, settlementAmount, nameHash }` | — | — | — |
 | `sourceRecordId` | §4.3 | §4.3 | §4.3 | §4.3 |
@@ -1950,6 +1959,7 @@ personal text). Not yet seen in a real file, so not supported:
 - Corporate actions, interest, mutual funds, bonds, short positions, non-INR.
 
 Each is added only with a real export, a made-up fixture in the same layout, and a spec update.
+Issue #49 lists what's still to confirm.
 
 ## 10. Privacy
 

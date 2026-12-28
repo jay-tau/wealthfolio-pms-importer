@@ -112,6 +112,20 @@ test("trades with equal tuple fields and equal deposits on one day get n = 0, 1 
   assert.deepEqual(on16(wider.activities), on16(r.activities));
 });
 
+test("the account's first deposits are titled Initial inflow and later ones Cash deposit, whatever earlier drops imported", () => {
+  const titles = (ledger: LedgerRow[], stored?: { activityType: string; localDate: string }[]) =>
+    build(statement([trade()], ledger), LISTINGS, TZ, stored).activities.filter((a) => a.role === "deposit").map((a) => [a.localDate, a.row.description, a.row.comment]);
+  const on = (setDate: string, amount = "1000") => deposit({ tranDate: setDate, setDate, depWith: D(amount) });
+  const initial = (date: string) => [date, "Initial inflow", "WealthSpectrum import"];
+  const later = (date: string) => [date, "Cash deposit", "WealthSpectrum import"];
+  // Both of the first day's, in the file's order or not.
+  assert.deepEqual(titles([on("2026-11-18"), on("2026-11-16"), on("2026-11-16", "5")]), [initial("2026-11-16"), initial("2026-11-16"), later("2026-11-18")]);
+  // A later drop: an earlier deposit is stored, or the same one is, or only rows that aren't deposits are.
+  assert.deepEqual(titles([on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [later("2026-11-18")]);
+  assert.deepEqual(titles([on("2026-11-16"), on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [initial("2026-11-16"), later("2026-11-18")]);
+  assert.deepEqual(titles([on("2026-11-18")], [{ activityType: "CREDIT", localDate: "2026-11-16" }]), [initial("2026-11-18")]);
+});
+
 test("a day's deposits get the same times whatever order the Bank Book lists them in", () => {
   // ₹9 (twice, so occurrence numbers count too) and two amounts that are one paisa apart, set on 16/11,
   // listed in different orders by two exports, and a trade. ₹9 sorts after the large amounts as a

@@ -108,7 +108,7 @@ export function analyse(f: Fake, statement: Statement, listings: Listings, timez
     return { built: none, analysis: analyseDrop({ statement, built: none, stored, listings, salt: SALT, timezoneNow }) };
   }
   reads.builds++;
-  const built = build(statement, listings, timezone);
+  const built = build(statement, listings, timezone, f.activities);
   if (built.problems.length) throw new Error(`build problems: ${built.problems.map((p) => p.code).join(", ")}`);
   return { built, analysis: analyseDrop({ statement, built, stored: view(f), listings, salt: SALT, timezoneNow }) };
 }
