@@ -297,12 +297,12 @@ can't stand in for a missing or wrong row.
 
 A deposit's description (Wealthfolio's activity list title, §3.4) is `Initial inflow` when its set
 date is that of the account's first deposit, among the drop's and the stored ones, and `Cash
-deposit` when it's later, the Bank Book's own label (what the PMS's portal calls a later one hasn't
-been seen); its comment `WealthSpectrum import` stays in its notes. The Opening Balance doesn't
-decide it: a later period can open at 0.00 with the first deposit still to come. Deposits imported
-by 0.4.4 or earlier keep that comment as their title: they have no description or, imported on 3.13
-and upgraded, a copy of the comment (§3.4). As with roundings, a stored title is never compared or
-changed.
+deposit` when it's later, after the Bank Book's label, `Cash Deposits` (what the PMS's portal calls
+a later one hasn't been seen); its comment `WealthSpectrum import` stays in its notes. The Opening
+Balance doesn't decide it: a later period can open at 0.00 with the first deposit still to come.
+Deposits imported by 0.4.4 or earlier keep that comment as their title: they have no description or,
+imported on 3.13 and upgraded, a copy of the comment (§3.4). As with roundings, a stored title is
+never compared or changed.
 
 ### 3.6 Pending trades and settlement matching
 
