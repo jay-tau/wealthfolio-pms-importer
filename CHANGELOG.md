@@ -33,6 +33,32 @@ marker lines (`<!--` in a code span is text); no line is only `=` or `-`. Code b
 with ```` ``` ```` or `~~~` at the start of the line, never indented or inside a list item, and end
 at a fence of the same character at the start of a line, at least as long.
 
+## [0.4.5] - 2026-12-28
+
+Clearer names for deposits, from testing 0.4.4.
+
+### Highlights
+
+- **Deposits have names of their own.** In Wealthfolio's activity list, the account's first deposit is
+  now **Initial inflow** and later ones are **Cash deposit**. They were all **WealthSpectrum import**,
+  which is still in their notes. Deposits already imported keep the old name. (#50)
+
+### Upgrading
+
+<!-- begin generated: upgrading -->
+<!-- end generated: upgrading -->
+
+### Improvements
+
+<!-- begin generated: improvements -->
+<!-- end generated: improvements -->
+
+### Fixes
+
+<!-- begin generated: fixes -->
+- Name deposits instead of titling them "WealthSpectrum import" (#50)
+<!-- end generated: fixes -->
+
 ## [0.4.4] - 2026-12-27
 
 Fixes from testing 0.4.3: after the listings were confirmed, the page could leave you at the bottom of
