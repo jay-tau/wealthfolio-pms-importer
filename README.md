@@ -17,7 +17,7 @@ sends only new activities if the overlapping history matches.
 It refuses to import when cash, share counts or costs don't match the statements, and says why.
 
 In Wealthfolio's full-width activity table, the account's first deposit (and any other that day) is
-titled **Initial inflow**, and deposits on later days **Additional inflow**. Those imported by 0.4.4
+titled **Initial inflow**, and deposits on later days **Inflow**. Those imported by 0.4.4
 or earlier keep the title **WealthSpectrum import**.
 
 Each rounding entry is titled **Cash rounding** in Wealthfolio's full-width activity table, with

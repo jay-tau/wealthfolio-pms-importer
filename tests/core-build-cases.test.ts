@@ -112,17 +112,17 @@ test("trades with equal tuple fields and equal deposits on one day get n = 0, 1 
   assert.deepEqual(on16(wider.activities), on16(r.activities));
 });
 
-test("the account's first deposits are titled Initial inflow and later ones Additional inflow, whatever earlier drops imported", () => {
+test("the account's first deposits are titled Initial inflow and later ones Inflow, whatever earlier drops imported", () => {
   const titles = (ledger: LedgerRow[], stored?: { activityType: string; localDate: string }[]) =>
     build(statement([trade()], ledger), LISTINGS, TZ, stored).activities.filter((a) => a.role === "deposit").map((a) => [a.localDate, a.row.description, a.row.comment]);
   const on = (setDate: string, amount = "1000") => deposit({ tranDate: setDate, setDate, depWith: D(amount) });
   const initial = (date: string) => [date, "Initial inflow", "WealthSpectrum import"];
-  const additional = (date: string) => [date, "Additional inflow", "WealthSpectrum import"];
+  const later = (date: string) => [date, "Inflow", "WealthSpectrum import"];
   // Both of the first day's, in the file's order or not.
-  assert.deepEqual(titles([on("2026-11-18"), on("2026-11-16"), on("2026-11-16", "5")]), [initial("2026-11-16"), initial("2026-11-16"), additional("2026-11-18")]);
+  assert.deepEqual(titles([on("2026-11-18"), on("2026-11-16"), on("2026-11-16", "5")]), [initial("2026-11-16"), initial("2026-11-16"), later("2026-11-18")]);
   // A later drop: an earlier deposit is stored, or the same one is, or only rows that aren't deposits are.
-  assert.deepEqual(titles([on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [additional("2026-11-18")]);
-  assert.deepEqual(titles([on("2026-11-16"), on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [initial("2026-11-16"), additional("2026-11-18")]);
+  assert.deepEqual(titles([on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [later("2026-11-18")]);
+  assert.deepEqual(titles([on("2026-11-16"), on("2026-11-18")], [{ activityType: "DEPOSIT", localDate: "2026-11-16" }]), [initial("2026-11-16"), later("2026-11-18")]);
   assert.deepEqual(titles([on("2026-11-18")], [{ activityType: "CREDIT", localDate: "2026-11-16" }]), [initial("2026-11-18")]);
 });
 

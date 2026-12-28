@@ -128,7 +128,7 @@ export interface BuildResult {
 const COMMENT = "WealthSpectrum import";
 /** Deposits' titles: the account's first (each one on its date, if several), and any later one. */
 const INITIAL_INFLOW = "Initial inflow";
-const ADDITIONAL_INFLOW = "Additional inflow";
+const LATER_INFLOW = "Inflow";
 const at = (report: "transactionStatement" | "bankBook", s: Source) => ({ file: s.file, report, record: s.record, line: s.line });
 
 /** Unit Price + Brkg. for a buy, − for a sale (spec §3.2). */
@@ -246,7 +246,7 @@ export function build(
       role: "deposit", localDate: d.row.setDate, tuple: d.tuple, cash: d.row.depWith, cashDate: d.row.setDate, source: d.row.source,
       row: {
         activityType: "DEPOSIT", symbol: "", amount: d.row.depWith.toString(), fee: "0", tax: "0", currency: "INR",
-        description: d.row.setDate === firstDeposit ? INITIAL_INFLOW : ADDITIONAL_INFLOW, comment: COMMENT, isDraft: false, isValid: true,
+        description: d.row.setDate === firstDeposit ? INITIAL_INFLOW : LATER_INFLOW, comment: COMMENT, isDraft: false, isValid: true,
       },
     });
   }

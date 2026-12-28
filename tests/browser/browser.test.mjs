@@ -400,7 +400,7 @@ test("browser s01, s09, s11c–d, s13: inception, first run, check screen, impor
     ["Cash rounding", "−₹0.0003 · brings cash to the PMS Bank Book balance for 19/11/2026"],
     ["Cash rounding", "−₹0.0011 · brings cash to the PMS Bank Book balance for 16/11/2026"],
     ["Initial inflow", "WealthSpectrum import"],
-    ["Additional inflow", "WealthSpectrum import"],
+    ["Inflow", "WealthSpectrum import"],
   ].sort());
   // Re-dropping asks nothing again: straight to the check screen, nothing new (the checkpoint stays).
   const { scr: redrop } = await imports("s04-redrop", "s01 again", { files: S01(), firstRun: false, sent: 0, checkpoint: false });
